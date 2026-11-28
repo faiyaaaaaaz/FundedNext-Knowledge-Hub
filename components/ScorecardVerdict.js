@@ -269,7 +269,41 @@ function reviewMetrics(result) {
   return { ...sc, efficiency: { ...sc.efficiency, metrics } };
 }
 
-function EfficiencyMetric({ metric, onJump, canJump }) {
+function HandlingBreakdown({ metric, result, onJump, canJump }) {
+  const saved = result.metrics;
+  const cycles = saved.ahtCycles;
+  const status = metricStatusInfo(metric.status);
+  const total = saved.ahtTotalSeconds ?? (cycles.every(c => Number.isFinite(c.seconds) && !c.incomplete) ? cycles.reduce((sum,c) => sum+c.seconds,0) : null);
+  const clock = at => at ? new Date(at*1000).toLocaleTimeString('en-GB', {timeZone:'Asia/Dhaka',hour12:false}) : 'Time unavailable';
+  const limit = (seconds, target) => seconds == null ? 'Unmeasured' : seconds > target ? `Over by ${secondsText(seconds-target)}` : 'Within limit';
+  const jump = (anchor,label) => <JumpButton target={{type:'anchor',anchor}} label={label} onJump={onJump} canJump={canJump} />;
+  const cluster = result.scorecard.clusters?.find(c => c.key === 'efficiency');
+  return <section className="scm-metric scm-handling"><header><b>AHT · Average Handling Time</b><Chip tone={status.tone}>{status.label}</Chip></header>
+    <h5>How the average was calculated</h5>
+    <p>{total != null && metric.value != null ? `${secondsText(total)} of handling time ÷ ${cycles.length} handling period${cycles.length === 1 ? '' : 's'} = ${secondsText(metric.value)} per period, rounded to the nearest second.` : 'A complete average requires a recorded end for every handling period.'} Time between periods is excluded.</p>
+    <h5>What determines the score</h5>
+    <p>Each period has two checks. From the recorded start, the agent has {secondsText(metric.target)} to send their final reply for that period. After that reply, the conversation must be snoozed or closed within {secondsText(metric.targetWrap)}, including when a workflow does it. Either check can breach even when the average is low.</p>
+    {cluster && <p><b>Recorded Efficiency Metrics points: {cluster.earned} / {cluster.max}.</b> A timing breach costs this category once. {result.scorecard.efficiency?.editedByAuditor ? 'A reviewer edited this category.' : ''}</p>}
+    {cycles.map((c,i) => {
+      const returned = c.basis === 'client_return', assigned = c.basis === 'assignment';
+      const start = returned ? 'Customer returned' : assigned ? 'Assigned to agent' : c.basis === 'resumed_after_previous_reply' ? 'Work resumed after previous handling' : 'Recorded handling start';
+      const snooze = /^snooz/i.test(c.endType), close = /^close/i.test(c.endType);
+      const end = snooze ? 'Snoozed' : close ? 'Closed' : c.incomplete ? 'End missing' : 'Transferred';
+      const first = (saved.responseCycles || []).find(r => r.replyAt >= c.startAt && r.replyAt < c.replyAt && r.clientAt >= c.startAt);
+      const exceeded = !c.incomplete && (c.responseSeconds > metric.target || ((snooze || close) && c.wrapUpSeconds > metric.targetWrap));
+      return <details className="scm-period" key={c.replyId || i} open={exceeded || undefined}><summary>Period {i+1} · {c.incomplete ? 'Incomplete' : secondsText(c.seconds)} <strong>{exceeded ? 'Exceeded limit' : c.incomplete ? 'Unmeasured' : 'Within limits'}</strong></summary>
+        <ol><li><b>{clock(c.startAt)} · {start}</b> {returned || assigned ? jump({at:c.startAt,exactKind:returned ? 'client' : 'assignment',eventId:assigned && saved.assignmentAt === c.startAt ? saved.assignmentEventId : undefined},returned ? 'View customer message' : 'View assignment') : /^https:\/\/app\.intercom\.com\//.test(c.previousConversationLink || '') ? <a href={c.previousConversationLink} target="_blank" rel="noreferrer">Open preceding conversation ↗</a> : null}</li>
+        {first && <li><b>{clock(first.replyAt)} · Earlier agent reply</b> The agent replied during this period. {jump({eventId:first.replyId,at:first.replyAt,exactKind:'agent'},'View earlier reply')}</li>}
+        <li><b>{clock(c.replyAt)} · Last agent reply</b> {secondsText(c.responseSeconds)} since the start. {limit(c.responseSeconds,metric.target)} against {secondsText(metric.target)}. {jump({eventId:c.replyId,at:c.replyAt,exactKind:'agent'},'View last agent reply')}</li>
+        <li><b>{c.incomplete ? '' : clock(c.endAt)+' · '}{end}</b> {snooze || close ? `${secondsText(c.wrapUpSeconds)} after the final reply. ${limit(c.wrapUpSeconds,metric.targetWrap)} against ${secondsText(metric.targetWrap)}.` : ''} {c.endEventId && jump({eventId:c.endEventId,at:c.endAt,partType:snooze?'snoozed':close?'close':undefined},snooze?'View snooze event':close?'View close event':'View transfer')}</li></ol>
+      </details>;
+    })}
+    {(metric.faults || []).map((fault,i)=><p key={i}>{fault.label}</p>)}
+    <small>All event times are in Dhaka.</small></section>;
+}
+
+function EfficiencyMetric({ metric, result, onJump, canJump }) {
+  if (metric.key === 'aht' && result?.scorecard?.track === 'live_chat' && result.metrics?.ahtCycles?.length) return <HandlingBreakdown {...{metric,result,onJump,canJump}} />;
   const status = metricStatusInfo(metric.status);
   const target = targetText(metric);
   const anchors = Array.isArray(metric.anchors) ? metric.anchors : [];
@@ -522,7 +556,7 @@ export default function ScorecardVerdict({ result, canReview = false, onEdit, on
                   {auditorNote(cluster.key)}
                   <p className="scm-note">Measured by the system from Intercom events, not judged by the AI.</p>
                   {(efficiency.metrics || []).map((metric) => (
-                    <EfficiencyMetric key={metric.key} metric={metric} onJump={onJump} canJump={canJump} />
+                    <EfficiencyMetric result={result} key={metric.key} metric={metric} onJump={onJump} canJump={canJump} />
                   ))}
                 </Row>
               </div>
@@ -568,7 +602,7 @@ export default function ScorecardVerdict({ result, canReview = false, onEdit, on
                 >
                   <p className="scm-note">Measured by the system. This track does not give Efficiency Metrics points of their own.</p>
                   {(efficiency.metrics || []).map((metric) => (
-                    <EfficiencyMetric key={metric.key} metric={metric} onJump={onJump} canJump={canJump} />
+                    <EfficiencyMetric result={result} key={metric.key} metric={metric} onJump={onJump} canJump={canJump} />
                   ))}
                 </Row>
               );

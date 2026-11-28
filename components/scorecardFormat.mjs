@@ -116,6 +116,10 @@ export function evidenceAsDeduction(item) {
 export function anchorTargetId(anchor, ids = [], turns = []) {
   const has = (id) => id !== undefined && id !== null && id !== '' && ids.some((x) => String(x) === String(id));
   if (has(anchor?.eventId)) return String(anchor.eventId);
+  if (anchor?.exactKind) {
+    const matches = turns.filter(t => Number(t.at) === Number(anchor.at) && (anchor.exactKind === 'assignment' ? /assign/i.test(t.partType) : t.kind === anchor.exactKind) && t.timelineKind !== 'metric');
+    return matches.length === 1 ? String(matches[0].id) : null;
+  }
   if (anchor?.partType) {
     const pattern = anchor.partType === 'close' ? /^closed?$/i : /^snoozed?$/i;
     const match = turns.filter(t => Number(t.at) === Number(anchor.at) && pattern.test(t.partType));

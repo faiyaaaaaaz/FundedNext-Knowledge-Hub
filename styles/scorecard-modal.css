@@ -203,3 +203,10 @@
 @media(max-width:600px){:root .welcome-state{padding:18px;width:auto}.result-facts{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .scv-column-select {align-self:flex-start;display:inline-flex;align-items:center;gap:10px;color:var(--muted);font-size:13px}
 .scv-column-select select {font:inherit;color:var(--ink);background:var(--surface);padding:7px 10px;border:1px solid var(--line-strong);border-radius:6px}
+
+.scm-handling h5 {margin:16px 0 4px;font-size:14px;color:var(--ink)}
+.scm-handling p {margin:4px 0 10px;line-height:1.55}
+.scm-period {border-top:1px solid var(--line);padding:10px 0}
+.scm-period summary {cursor:pointer;font-weight:600}.scm-period summary strong{margin-left:8px;font-size:12px;color:var(--muted)}
+.scm-period ol {margin:10px 0 4px;padding-left:24px}.scm-period li {padding:5px 0;line-height:1.55}
+.scm-period li b {display:block;font-variant-numeric:tabular-nums}
