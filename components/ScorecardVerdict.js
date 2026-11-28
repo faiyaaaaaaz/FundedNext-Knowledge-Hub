@@ -269,7 +269,7 @@ function reviewMetrics(result) {
   return { ...sc, efficiency: { ...sc.efficiency, metrics } };
 }
 
-function HandlingBreakdown({ metric, result, onJump, canJump }) {
+function HandlingBreakdown({ metric, result, turns, onJump, canJump }) {
   const saved = result.metrics;
   const cycles = saved.ahtCycles;
   const status = metricStatusInfo(metric.status);
@@ -278,7 +278,18 @@ function HandlingBreakdown({ metric, result, onJump, canJump }) {
   const limit = (seconds, target) => seconds == null ? 'Unmeasured' : seconds > target ? `Over by ${secondsText(seconds-target)}` : 'Within limit';
   const jump = (anchor,label) => <JumpButton target={{type:'anchor',anchor}} label={label} onJump={onJump} canJump={canJump} />;
   const cluster = result.scorecard.clusters?.find(c => c.key === 'efficiency');
+  const lateReply = c => !c.incomplete && c.responseSeconds > metric.target;
+  const lateEnd = c => !c.incomplete && /^(snoozed?|closed?)$/i.test(c.endType) && c.wrapUpSeconds > metric.targetWrap;
+  const actor = c => c.endEventId ? turns.find(t => String(t.id) === String(c.endEventId))?.kind : null;
+  const wraps = cycles.filter(lateEnd);
+  const misses = cycles.filter(c => lateEnd(c) || lateReply(c)).length;
+  const replies = cycles.filter(lateReply).length;
+  const automated = wraps.filter(c => actor(c) === 'bot').length;
   return <section className="scm-metric scm-handling"><header><b>AHT · Average Handling Time</b><Chip tone={status.tone}>{status.label}</Chip></header>
+    <dl className="scm-aht-stats"><div><dt>Total handling time</dt><dd>{total == null ? 'Unavailable' : secondsText(total)}</dd></div><div><dt>Average per period</dt><dd>{metric.value == null ? 'Unavailable' : secondsText(metric.value)}</dd></div><div><dt>Periods over a time limit</dt><dd data-late={misses > 0}>{misses} / {cycles.length}</dd></div></dl>
+    {misses > 0 && <p><strong>Why it breached. </strong>{replies ? `The final reply exceeded its deadline in ${replies} period(s). ` : ''}{wraps.length ? `The snooze or close exceeded the ${secondsText(metric.targetWrap)} deadline in ${wraps.length} period(s). ` : ''}{automated > 0 && `Intercom recorded a bot as the actor for ${automated} of those late events. `}{!replies && wraps.length > 0 && 'All completed periods met the final-reply deadline.'}</p>}
+    {wraps.length > 0 && <p><strong>Suggested improvement. </strong>{automated > 0 ? 'Check the workflow trigger and execution timestamps. If the timer routinely fires late, allow a small buffer so the action completes by the deadline.' : 'Use the final reply timestamp to plan the snooze or close. Check who performed the action before assigning coaching.'}</p>}
+    {replies > 0 && <p><strong>Reply coaching. </strong>Review the messages between the start and final reply. Look for avoidable waiting and distinguish it from time spent actively helping the customer.</p>}
     <h5>How the average was calculated</h5>
     <p>{total != null && metric.value != null ? `${secondsText(total)} of handling time ÷ ${cycles.length} handling period${cycles.length === 1 ? '' : 's'} = ${secondsText(metric.value)} per period, rounded to the nearest second.` : 'A complete average requires a recorded end for every handling period.'} Time between periods is excluded.</p>
     <h5>What determines the score</h5>
@@ -290,20 +301,20 @@ function HandlingBreakdown({ metric, result, onJump, canJump }) {
       const snooze = /^snooz/i.test(c.endType), close = /^close/i.test(c.endType);
       const end = snooze ? 'Snoozed' : close ? 'Closed' : c.incomplete ? 'End missing' : 'Transferred';
       const first = (saved.responseCycles || []).find(r => r.replyAt >= c.startAt && r.replyAt < c.replyAt && r.clientAt >= c.startAt);
-      const exceeded = !c.incomplete && (c.responseSeconds > metric.target || ((snooze || close) && c.wrapUpSeconds > metric.targetWrap));
+      const exceeded = lateReply(c) || lateEnd(c);
       return <details className="scm-period" key={c.replyId || i} open={exceeded || undefined}><summary>Period {i+1} · {c.incomplete ? 'Incomplete' : secondsText(c.seconds)} <strong>{exceeded ? 'Exceeded limit' : c.incomplete ? 'Unmeasured' : 'Within limits'}</strong></summary>
         <ol><li><b>{clock(c.startAt)} · {start}</b> {returned || assigned ? jump({at:c.startAt,exactKind:returned ? 'client' : 'assignment',eventId:assigned && saved.assignmentAt === c.startAt ? saved.assignmentEventId : undefined},returned ? 'View customer message' : 'View assignment') : /^https:\/\/app\.intercom\.com\//.test(c.previousConversationLink || '') ? <a href={c.previousConversationLink} target="_blank" rel="noreferrer">Open preceding conversation ↗</a> : null}</li>
         {first && <li><b>{clock(first.replyAt)} · Earlier agent reply</b> The agent replied during this period. {jump({eventId:first.replyId,at:first.replyAt,exactKind:'agent'},'View earlier reply')}</li>}
         <li><b>{clock(c.replyAt)} · Last agent reply</b> {secondsText(c.responseSeconds)} since the start. {limit(c.responseSeconds,metric.target)} against {secondsText(metric.target)}. {jump({eventId:c.replyId,at:c.replyAt,exactKind:'agent'},'View last agent reply')}</li>
-        <li><b>{c.incomplete ? '' : clock(c.endAt)+' · '}{end}</b> {snooze || close ? `${secondsText(c.wrapUpSeconds)} after the final reply. ${limit(c.wrapUpSeconds,metric.targetWrap)} against ${secondsText(metric.targetWrap)}.` : ''} {c.endEventId && jump({eventId:c.endEventId,at:c.endAt,partType:snooze?'snoozed':close?'close':undefined},snooze?'View snooze event':close?'View close event':'View transfer')}</li></ol>
+        <li><b>{c.incomplete ? '' : clock(c.endAt)+' · '}{end}{actor(c) === 'bot' ? ' by bot' : ''}</b> {snooze || close ? `${secondsText(c.wrapUpSeconds)} after the final reply. ${limit(c.wrapUpSeconds,metric.targetWrap)} against ${secondsText(metric.targetWrap)}.` : ''} {c.endEventId && jump({eventId:c.endEventId,at:c.endAt,partType:snooze?'snoozed':close?'close':undefined},snooze?'View snooze event':close?'View close event':'View transfer')}</li></ol>
       </details>;
     })}
     {(metric.faults || []).map((fault,i)=><p key={i}>{fault.label}</p>)}
     <small>All event times are in Dhaka.</small></section>;
 }
 
-function EfficiencyMetric({ metric, result, onJump, canJump }) {
-  if (metric.key === 'aht' && result?.scorecard?.track === 'live_chat' && result.metrics?.ahtCycles?.length) return <HandlingBreakdown {...{metric,result,onJump,canJump}} />;
+function EfficiencyMetric({ metric, result, turns, onJump, canJump }) {
+  if (metric.key === 'aht' && result?.scorecard?.track === 'live_chat' && result.metrics?.ahtCycles?.length) return <HandlingBreakdown {...{metric,result,turns,onJump,canJump}} />;
   const status = metricStatusInfo(metric.status);
   const target = targetText(metric);
   const anchors = Array.isArray(metric.anchors) ? metric.anchors : [];
@@ -365,7 +376,7 @@ function EfficiencyMetric({ metric, result, onJump, canJump }) {
 //   onEdit      (key, failed, reason) => Promise, throws on failure
 //   onJump      ({type:'evidence', evidence} | {type:'anchor', anchor}) => void  (scrolls to and highlights the message)
 //   canJump     same argument => boolean (hides the button when no message can be matched)
-export default function ScorecardVerdict({ result, canReview = false, onEdit, onJump, canJump }) {
+export default function ScorecardVerdict({ result, turns = [], canReview = false, onEdit, onJump, canJump }) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const sc = reviewMetrics(result);
   const [open, setOpen] = useState({});
@@ -556,7 +567,7 @@ export default function ScorecardVerdict({ result, canReview = false, onEdit, on
                   {auditorNote(cluster.key)}
                   <p className="scm-note">Measured by the system from Intercom events, not judged by the AI.</p>
                   {(efficiency.metrics || []).map((metric) => (
-                    <EfficiencyMetric result={result} key={metric.key} metric={metric} onJump={onJump} canJump={canJump} />
+                    <EfficiencyMetric turns={turns} result={result} key={metric.key} metric={metric} onJump={onJump} canJump={canJump} />
                   ))}
                 </Row>
               </div>
@@ -602,7 +613,7 @@ export default function ScorecardVerdict({ result, canReview = false, onEdit, on
                 >
                   <p className="scm-note">Measured by the system. This track does not give Efficiency Metrics points of their own.</p>
                   {(efficiency.metrics || []).map((metric) => (
-                    <EfficiencyMetric result={result} key={metric.key} metric={metric} onJump={onJump} canJump={canJump} />
+                    <EfficiencyMetric turns={turns} result={result} key={metric.key} metric={metric} onJump={onJump} canJump={canJump} />
                   ))}
                 </Row>
               );

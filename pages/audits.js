@@ -1702,7 +1702,7 @@ function ConversationReviewModal({ state, onClose, onSubmitDispute, onReviewDisp
           <div className="comparison-columns">
             <article className="comparison-verdict">
               {result.scorecard ? (
-                <ScorecardVerdict
+                <ScorecardVerdict turns={state.conversation?.turns || []}
                   result={result}
                   canReview={canReview}
                   onEdit={(key, failed, reason) => onEditScorecard(result, key, failed, reason)}
