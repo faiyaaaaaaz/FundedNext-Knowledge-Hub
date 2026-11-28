@@ -163,3 +163,43 @@
 .scm-history-filter select:focus-visible { outline: 2px solid var(--focus, var(--audit-blue, #7ab9ff)); outline-offset: 2px; }
 [data-theme="light"] .scm-history-filter select { background: #f3f7f5; }
 .scm-launch-note { margin: 6px 0 0; font-size: 14px; color: var(--audit-muted, #8fa5ba); }
+
+/* Audit result summaries and drill-down actions */
+.result-facts {display:grid;grid-template-columns:repeat(auto-fit,minmax(95px,1fr));gap:12px 18px;margin:0;align-content:center}
+.result-facts dt,.scv-agent-link small {font-size:12px;color:var(--muted)}
+.result-facts dd {margin:4px 0 0;font-size:14px;font-weight:600;color:var(--ink)}
+.result-facts button,.scv-agent-link {border:0;background:none;color:var(--link);font:inherit;cursor:pointer;text-align:start;padding:0}
+.audit-result-card.scm-card .result-summary {grid-template-columns:minmax(240px,1.3fr) minmax(230px,1fr) auto auto;gap:20px}
+.audit-result-card:not(.scm-card) .result-summary {display:flex;flex-wrap:wrap;align-items:center;gap:18px}
+.audit-result-card:not(.scm-card) .result-facts {flex:1 1 220px}
+.scm-card .scm-chips[aria-label="Failed metrics"] .scm-chip {border:0;background:transparent;padding-inline:0;color:var(--ink)}
+.scm-card .scm-chips[aria-label="Failed metrics"] {gap:8px}
+.scm-card .scm-chips[aria-label="Failed metrics"] .scm-chip::before {content:'•';margin-right:5px;color:var(--danger)}
+:root[data-theme="dark"] .scm-chip {color:#dce3ef;border-color:#475368;background:#273143}
+:root[data-theme="dark"] .scm-chip.scm-tone-risk {color:#ffc4bf;background:#362a32;border-color:#634047}
+:root[data-theme="dark"] .scm-chip.scm-tone-good {color:#bcdece;background:#24342f;border-color:#3d584c}
+:root[data-theme="dark"] .scm-chip.scm-tone-watch {color:#f0dab1;background:#352f25;border-color:#625540}
+.scv-open-hint {display:block;margin-top:6px;font-size:12px;font-weight:600;color:var(--link)}
+.scv-agent-link {display:grid;gap:3px;font-weight:650;color:var(--ink)}
+.scv-agent-link small {color:var(--link);font-weight:500}
+.scv-agents thead th {white-space:normal;vertical-align:bottom}
+.scv-agents .scv-sort {white-space:normal;text-align:start}
+.scv-agents td:last-child .scv-chip-row {min-width:180px;max-width:250px}
+.scv-agents th,.scv-agents td {padding-block:10px}
+.scv-track > .scv-segment {margin-bottom:-12px}
+:root[data-theme="dark"] .scv-segment button.active,:root[data-theme="dark"] .scv-open-hint,:root[data-theme="dark"] .scv-agent-link small {color:#c4c0ff}
+.audit-credit {padding:12px 14px;border-inline-start:3px solid #bab4ff;border-radius:6px;background:rgba(255,255,255,.10);color:white;display:grid;gap:3px}
+.audit-credit small {color:#dedbff;font-size:11px}.audit-credit strong {font-size:15px}
+:root .welcome-state {max-width:760px;width:min(90%,760px);margin:auto;text-align:left;align-items:flex-start;padding:clamp(20px,4vw,56px);border-inline-start:3px solid var(--accent);background:linear-gradient(110deg,var(--accent-subtle),transparent 75%);border-radius:14px}
+:root .welcome-state .assistant-orb {width:46px;height:46px;margin:0 0 18px;border-radius:12px}
+:root .welcome-state h1 {font-size:clamp(28px,3vw,44px);letter-spacing:-.04em}
+:root .welcome-state p {margin:10px 0 20px;text-align:left}
+:root .suggestion-grid {width:100%;gap:10px}
+:root .suggestion-grid button {background:var(--surface);border:1px solid var(--line-strong);color:var(--ink);text-align:left}
+:root .composer-wrap .scope-bar,:root .composer-wrap .composer {width:min(100%,900px);box-sizing:border-box;margin-inline:auto}
+:root .composer-wrap .scope-bar {padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);margin-bottom:8px}
+:root .composer-wrap .composer {border-radius:12px;box-shadow:0 4px 16px #0001}
+@media(max-width:900px){.audit-result-card.scm-card .result-summary{grid-template-columns:minmax(0,1fr) auto}.scm-card .result-facts{grid-column:1/-1;grid-row:2}.scm-card .view-result-button{grid-column:1/-1}.scv-agents .sticky{min-width:120px}}
+@media(max-width:600px){:root .welcome-state{padding:18px;width:auto}.result-facts{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.scv-column-select {align-self:flex-start;display:inline-flex;align-items:center;gap:10px;color:var(--muted);font-size:13px}
+.scv-column-select select {font:inherit;color:var(--ink);background:var(--surface);padding:7px 10px;border:1px solid var(--line-strong);border-radius:6px}

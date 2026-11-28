@@ -157,7 +157,7 @@ function Kpis({ overview, previous, open }) {
     <div className="scv-kpis">
       {kpiTiles(overview, previous).map((tile) => (
         <div key={tile.key} className="scv-kpi">
-          {tile.value === 'n/a' ? <span className="scv-kpi-label">{tile.label}</span> : <button type="button" className="scv-card-action scv-kpi-label" onClick={() => open(tile.label, 'total', false, tile.key)}>{tile.label}</button>}
+          {tile.value === 'n/a' ? <span className="scv-kpi-label">{tile.label}</span> : <button type="button" className="scv-card-action scv-kpi-label" onClick={() => open(tile.label, 'total', false, tile.key)}>{tile.label}<small className="scv-open-hint">View conversations ↗</small></button>}
           <strong>{tile.value}</strong>
           <span className={`scv-delta ${tile.change.tone}`} aria-label={tile.change.label}>
             {tile.change.arrow && <i aria-hidden="true">{tile.change.arrow}</i>}
@@ -177,7 +177,7 @@ function HealthCard({ cluster, legacy, open }) {
   return (
     <article className="scv-health-card">
       <header>
-        <h4><button type="button" className="scv-card-action" onClick={() => open(cluster.displayName, cluster.key)}>{cluster.displayName}</button></h4>
+        <h4><button type="button" className="scv-card-action" onClick={() => open(cluster.displayName, cluster.key)}>{cluster.displayName}<small className="scv-open-hint">View conversations ↗</small></button></h4>
         <span className="scv-max">{legacy ? 'Out of 10' : `${cluster.max} points`}</span>
       </header>
       <div className="scv-health-main">
@@ -370,6 +370,9 @@ function unionBy(list, pick) {
 
 function AgentsTable({ group, source, onOpen }) {
   const [detailed, setDetailed] = useState(false);
+  const [section, setSection] = useState('scores');
+  const showClusters = detailed && (source === 'legacy' || section === 'scores');
+  const showEfficiency = detailed && source !== 'legacy' && section === 'timing';
   const [sort, setSort] = useState(null);
   const agents = useMemo(() => sortAgents(group.agents, sort), [group.agents, sort]);
   const legacy = source === 'legacy';
@@ -391,6 +394,7 @@ function AgentsTable({ group, source, onOpen }) {
   return (
     <>
     <div className="scv-segment" role="group" aria-label="Table detail"><button type="button" className={!detailed ? "active" : ""} aria-pressed={!detailed} onClick={() => setDetailed(false)}>Summary</button><button type="button" className={detailed ? "active" : ""} aria-pressed={detailed} onClick={() => setDetailed(true)}>Metric breakdown</button></div>
+    {detailed && !legacy && <label className="scv-column-select">Breakdown <select value={section} onChange={event => setSection(event.target.value)}><option value="scores">Scorecard metrics</option><option value="timing">Response and handling times</option><option value="critical">Critical checks</option></select></label>}
     <div className="scv-table-wrap scv-agents-wrap">
       <table className="scv-table scv-agents">
         <thead>
@@ -398,18 +402,18 @@ function AgentsTable({ group, source, onOpen }) {
             {sortable('agent', 'Agent', 'sticky')}
             {sortable('evaluated', 'Evaluated', 'num')}
             {sortable('total', 'Total score', 'num')}
-            {detailed && clusters.map((cluster) => sortable(`cluster:${cluster.key}`, clusterName(cluster), 'num'))}
-            {!legacy && sortable('critical', 'Critical', 'num')}
-            {detailed && !legacy && <th scope="col">Efficiency</th>}
+            {showClusters && clusters.map((cluster) => sortable(`cluster:${cluster.key}`, clusterName(cluster), 'num'))}
+            {!legacy && (!detailed || section === 'critical') && sortable('critical', 'Critical', 'num')}
+            {showEfficiency && <th scope="col">Efficiency</th>}
           </tr>
         </thead>
         <tbody>
           {agents.map((agent) => (
             <tr key={agent.agentId}>
-              <th scope="row" className="sticky">{agent.agentName}</th>
+              <th scope="row" className="sticky"><button className="scv-agent-link" onClick={() => open(agent, 'total')}>{agent.agentName}<small>View reviews →</small></button></th>
               <td className="num">{formatNumber(agent.evaluated)}</td>
               <td className="num"><ScoreChip value={agent.avgScore} tone={healthTone(agent.avgScore)} label={`${agent.agentName} total score`} onClick={() => open(agent, 'total')} /></td>
-              {detailed && clusters.map((def) => {
+              {showClusters && clusters.map((def) => {
                 const cluster = (agent.clusters || []).find((item) => item.key === def.key);
                 return (
                   <td key={def.key} className="num">
@@ -419,7 +423,7 @@ function AgentsTable({ group, source, onOpen }) {
                   </td>
                 );
               })}
-              {!legacy && (
+              {!legacy && (!detailed || section === 'critical') && (
                 <td className="num">
                   {(() => {
                     const failed = (agent.critical || []).filter((item) => item.failed > 0);
@@ -436,7 +440,7 @@ function AgentsTable({ group, source, onOpen }) {
                   })()}
                 </td>
               )}
-              {detailed && !legacy && (
+              {showEfficiency && (
                 <td>
                   <span className="scv-chip-row">
                     {efficiency.map((def) => {
@@ -485,7 +489,7 @@ function ConversationRow({ item, metric, track, busy, onOpen }) {
     <li className="scv-conv">
       <button type="button" className="scv-conv-main" onClick={() => onOpen(item)} disabled={busy} aria-label={`Open conversation ${item.conversationId} review`}>
         <span className="scv-conv-top">
-          <span className="scv-conv-date">{dhakaDate(item.conversationDate)}</span>
+          <span className="scv-conv-date">Conversation {dhakaDate(item.conversationDate)}</span><span>Audited {dhakaDate(item.auditedAt)}</span>{item.agentMessageCount != null && <span>{item.agentMessageCount} agent messages</span>}
           <code>{item.conversationId}</code><span>{item.agentName}</span>
           {item.track !== 'legacy' && <span className="scv-conv-total">Total {formatPercent(item.total)}</span>}
           <Chip tone={outcome.tone}>{outcome.label}</Chip>

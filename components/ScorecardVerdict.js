@@ -1,4 +1,4 @@
-import { averageReplyMetric, handlingEventAnchors } from '../lib/scorecards.mjs';
+import { averageReplyMetric, handlingEventAnchors, liveChatEfficiency } from '../lib/scorecards.mjs';
 import { useEffect, useId, useState } from 'react';
 import {
   anchorLabel,
@@ -261,8 +261,8 @@ function reviewMetrics(result) {
       return averageReplyMetric(result.metrics, metric.target ?? 90);
     }
     if (metric.key === 'aht') {
-      const events = handlingEventAnchors(result.metrics, metric.targetWrap ?? 360);
-      return { ...metric, anchors: [...events, ...(metric.anchors || []).filter(a => !a.partType)] };
+      if (!result.metrics.ahtCycles?.length) return metric;
+      return liveChatEfficiency(result.metrics, { ahtResponseSeconds: metric.target ?? 720, ahtWrapSeconds: metric.targetWrap ?? 360, frtSeconds: 30, artSeconds: 90 })[2];
     }
     return metric;
   });
@@ -431,8 +431,8 @@ export default function ScorecardVerdict({ result, canReview = false, onEdit, on
         </div>
       </section>
 
-      {result.scorecard.efficiency?.metrics?.find(m => m.key === 'art')?.status !== sc.efficiency?.metrics?.find(m => m.key === 'art')?.status && (
-        <p className="scm-detail">ART below uses the average-reply rule. The recorded points above were awarded under the earlier rule.</p>
+      {sc.efficiency?.metrics?.some(m => result.scorecard.efficiency.metrics.find(old => old.key === m.key)?.status !== m.status) && (
+        <p className="scm-detail">Timing below uses the current rules. The recorded points above were awarded under the earlier rules.</p>
       )}
       {summary.headline ? (
         <section className="scm-summary">
@@ -663,7 +663,26 @@ export default function ScorecardVerdict({ result, canReview = false, onEdit, on
 // Result list card (scorecard variant). The caller supplies the conversation line
 // (link, copy button, dispute badge) so it matches the legacy card exactly.
 // ---------------------------------------------------------------------------
-export function ScorecardResultCard({ result, onCompare, conversationLine }) {
+export function ResultFacts({ result, request }) {
+  const [count, setCount] = useState(null);
+  const [state, setState] = useState('');
+  async function loadCount() {
+    setState('Loading…');
+    try {
+      const data = await request('conversation-view', { conversationId: result.conversationId, resultId: result.id });
+      if (!Array.isArray(data.conversation?.turns)) throw Error();
+      setCount(data.conversation.turns.filter(t => String(t.authorId) === String(result.agentId) && t.kind === 'agent' && ['source','comment','message','ticket_description'].includes(t.partType) && String(t.body || '').trim()).length);
+      setState('');
+    } catch { setState('Retry count'); }
+  }
+  return <dl className="result-facts">
+    <div><dt>Conversation date</dt><dd>{formatDhakaDate(result.conversationDate) || 'Unavailable'}</dd></div>
+    <div><dt>Audit date</dt><dd>{formatDhakaDate(result.createdAt || result.scorecard?.auditedAt) || 'Unavailable'}</dd></div>
+    <div><dt>Agent messages</dt><dd>{result.metrics?.agentMessageCount ?? count ?? (request ? <button type="button" disabled={state === 'Loading…'} onClick={loadCount}>{state || 'Load count'}</button> : 'Not recorded')}</dd></div>
+  </dl>;
+}
+
+export function ScorecardResultCard({ result, onCompare, conversationLine, request }) {
   const sc = reviewMetrics(result);
   const outcome = outcomeInfo(sc);
   const failed = (sc.clusters || []).filter((cluster) => cluster.failed);
@@ -706,6 +725,7 @@ export function ScorecardResultCard({ result, onCompare, conversationLine }) {
             </div>
           ) : null}
         </div>
+        <ResultFacts key={result.id} result={result} request={request} />
         <ScorecardRing percent={percentOf(sc)} tone={outcome.tone} />
         <button type="button" className="view-result-button" onClick={() => onCompare(result)}>
           <span>View result</span>

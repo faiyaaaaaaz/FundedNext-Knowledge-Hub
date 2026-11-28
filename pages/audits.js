@@ -3,8 +3,8 @@ import Head from 'next/head';
 import Link from 'next/link';
 import { ConversationSearch, MetricScoresView, AgentScoresView } from '../components/ScoreViews';
 import { humanEfficiencyStory } from '../lib/auditFeedback.mjs';
-import ScorecardVerdict, { ScorecardResultCard } from '../components/ScorecardVerdict';
-import { handlingEventAnchors } from '../lib/scorecards.mjs';
+import ScorecardVerdict, { ResultFacts, ScorecardResultCard } from '../components/ScorecardVerdict';
+import { liveChatEfficiency, handlingEventAnchors } from '../lib/scorecards.mjs';
 import { anchorTargetId, evidenceAsDeduction, historyJobMatches, scorecardKpis } from '../components/scorecardFormat.mjs';
 
 function Logo() {
@@ -1256,6 +1256,7 @@ function comparisonTimeline(turns, result) {
   }));
   // PSTF results show the linked ticket thread; conversation timing markers do not apply to it.
   const metrics = result?.metrics?.pstf ? {} : result?.metrics || {};
+  const liveAht = result?.scorecard?.track === "live_chat" ? liveChatEfficiency(metrics)[2] : null;
   const metricEvents = [];
   if (metrics.assignmentInferred && metrics.assignmentAt)
     metricEvents.push({
@@ -1313,9 +1314,9 @@ function comparisonTimeline(turns, result) {
       id: 'metric-aht',
       at: timelineSeconds(metrics.finalHandlingEventAt || metrics.finalMessageAt) + 0.1,
       timelineKind: 'metric',
-      metricTone: metrics.ahtHit === false ? 'miss' : 'hit',
+      metricTone: liveAht ? (liveAht.status === 'breach' ? 'miss' : 'hit') : metrics.ahtHit === false ? 'miss' : 'hit',
       authorName: 'Average AHT',
-      body: `${formatSeconds(metrics.ahtSeconds)} average across ${metrics.ahtMessageCount || metrics.ahtCycles?.length || 1} handling ${Number(metrics.ahtMessageCount || metrics.ahtCycles?.length || 1) === 1 ? 'episode' : 'episodes'} · ${metrics.ahtHit === false ? 'Missed' : 'Met'} ${formatSeconds(metrics.ahtTarget || (metrics.supportLevel === 'level2' ? 300 : 1200))} target · each episode ends at snooze/close`,
+      body: liveAht ? [liveAht.detail, ...(liveAht.reasons || [])].join(" ") : `${formatSeconds(metrics.ahtSeconds)} average across ${metrics.ahtMessageCount || metrics.ahtCycles?.length || 1} handling ${Number(metrics.ahtMessageCount || metrics.ahtCycles?.length || 1) === 1 ? 'episode' : 'episodes'} · ${metrics.ahtHit === false ? 'Missed' : 'Met'} ${formatSeconds(metrics.ahtTarget || (metrics.supportLevel === 'level2' ? 300 : 1200))} target · each episode ends at snooze/close`,
     });
   if (metrics.ahtSeconds == null && (metrics.finalMessageAt || metrics.firstResponseAt || metrics.assignmentAt))
     metricEvents.push({
@@ -1329,7 +1330,7 @@ function comparisonTimeline(turns, result) {
   return [...items, ...metricEvents].sort((a, b) => Number(a.at || 0) - Number(b.at || 0));
 }
 
-function ResultCard({ result, onCompare, onRetry }) {
+function ResultCard({ result, onCompare, onRetry, request }) {
   if (result.status !== 'completed')
     return (
       <article className={`audit-result-card ${result.status}`}>
@@ -1357,7 +1358,7 @@ function ResultCard({ result, onCompare, onRetry }) {
     );
   if (result.scorecard)
     return (
-      <ScorecardResultCard
+      <ScorecardResultCard request={request}
         result={result}
         onCompare={onCompare}
         conversationLine={
@@ -1396,6 +1397,7 @@ function ResultCard({ result, onCompare, onRetry }) {
           <p>{audit.primaryIssue || 'Conversation audit'}</p>
           <TimingChips timing={conversationTiming(result.metrics)} />
         </div>
+        <ResultFacts key={result.id} result={result} request={request} />
         <div className="result-mini-scores">
           <span className={`score-${Number(audit.quality) >= 8 ? 'good' : Number(audit.quality) >= 6 ? 'watch' : 'risk'}`}>
             <small>Quality</small>
@@ -2774,6 +2776,7 @@ export default function Audits() {
             </div>
           </div>
           <div className="audit-side-foot">
+            <div className="audit-credit"><small>Developed by</small><strong>Faiyaz Ahmed</strong></div>
             <Link href="/">← Support assistant</Link>
             {data?.access?.canManage && <Link href="/admin">Admin console</Link>}
           </div>
@@ -3226,7 +3229,7 @@ export default function Audits() {
                     <div className="speed-tiles">
                       <SpeedTile label="FRT" name="Average first response" value={batchTiming.frt} target={batchTiming.targets.frt} count={batchTiming.frtCount} total={batchTiming.total} />
                       <SpeedTile label="ART" name="Average response time" value={batchTiming.art} target={batchTiming.targets.art} count={batchTiming.artCount} total={batchTiming.total} />
-                      <SpeedTile label="AHT" name="Average handling time" value={batchTiming.aht} target={batchTiming.targets.aht} count={batchTiming.ahtCount} total={batchTiming.total} />
+                      <SpeedTile label="AHT" name="Average handling time" value={batchTiming.aht} target={currentJob?.scorecard ? null : batchTiming.targets.aht} count={batchTiming.ahtCount} total={batchTiming.total} />
                     </div>
                   </section>
                   <section className="results-toolbar">
@@ -3246,7 +3249,7 @@ export default function Audits() {
                   </section>
                   <div className="audit-result-list">
                     {results.map((result) => (
-                      <ResultCard
+                      <ResultCard request={request}
                         key={result.id || `${result.conversationId}-${result.agentId}-${result.status}`}
                         result={result}
                         onCompare={openComparison}

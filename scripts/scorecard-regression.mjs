@@ -59,7 +59,7 @@ assert.deepEqual(m.map((x) => x.status), ['hit', 'hit', 'hit']);
 m = liveChatEfficiency({ frtSeconds: 45, responseTimes: [100], artBreaches: 1, responseCycles: [{ replyId: 'r1', breached: true, replyAt: 5 }], ahtSeconds: 900, ahtCycles: [{ responseSeconds: 800, wrapUpSeconds: 100 }] }, limits);
 assert.deepEqual(m.map((x) => x.status), ['breach', 'breach', 'breach']); assert.equal(m[1].anchors[0].id, 'metric-art-r1');
 m = liveChatEfficiency({ frtSeconds: 20, responseTimes: [40], artBreaches: 0, responseCycles: [], ahtSeconds: 600, ahtCycles: [{ responseSeconds: 300, wrapUpSeconds: 400 }], lateSnoozes: [{ delaySeconds: 400, at: 7 }] }, limits); assert.equal(m[2].status, 'breach', 'an agent snooze more than 6 minutes after the reply');
-m = liveChatEfficiency({ frtSeconds: 20, responseTimes: [40], artBreaches: 0, responseCycles: [], ahtSeconds: 600, ahtCycles: [{ responseSeconds: 300, wrapUpSeconds: 362 }] }, limits); assert.equal(m[2].status, 'hit', 'a system timer snooze at 6m 2s is not the agent\'s breach');
+m = liveChatEfficiency({ frtSeconds: 20, responseTimes: [40], artBreaches: 0, responseCycles: [], ahtSeconds: 600, ahtCycles: [{ responseSeconds: 300, wrapUpSeconds: 362, endType: 'snoozed' }] }, limits); assert.equal(m[2].status, 'breach', 'a workflow snooze also has the six-minute limit');
 m = liveChatEfficiency({ frtSeconds: 20, responseTimes: [40], artBreaches: 0, responseCycles: [], ahtSeconds: 300, ahtCycles: [{ responseSeconds: 300, wrapUpSeconds: 60 }], lateSnoozes: [{ delaySeconds: 250, at: 9 }] }, limits); assert.equal(m[2].status, 'hit', 'a 4 minute snooze is inside the 6 minute window');
 m = liveChatEfficiency({ frtSeconds: 20, responseTimes: [40], artBreaches: 0, responseCycles: [], ahtSeconds: 300, ahtCycles: [{ responseSeconds: 300, wrapUpSeconds: 60 }], lateSnoozes: [{ delaySeconds: 500, at: 9 }] }, limits); assert.equal(m[2].status, 'breach'); assert.ok(m[2].reasons[0].includes('Snoozed'));
 m = liveChatEfficiency({ frtSeconds: null, responseTimes: [], responseCycles: [], ahtSeconds: null, ahtCycles: [{ incomplete: true }], timingUnavailableReasons: ['No assignment event'] }, limits);
@@ -153,4 +153,13 @@ console.log('scorecards: verifier passed');
   const cycles = ['close','snoozed'].map((endType, i) => ({ endType, endEventId: String(i+1), endAt: 500+i, wrapUpSeconds: 400 }));
   const links = liveChatEfficiency({ ahtCycles: cycles })[2].anchors;
   assert.deepEqual(links.slice(0,2).map(a => a.eventId), ['1','2']);
+}
+
+for (const endType of ['snoozed','close']) {
+  for (const seconds of [360,361,363]) {
+    const c = {replyId:'reply',endEventId:'end',endType,responseSeconds:40,wrapUpSeconds:seconds};
+    const row = liveChatEfficiency({ahtCycles:[c],ahtSeconds:40+seconds})[2];
+    assert.equal(row.status, seconds > 360 ? 'breach' : 'hit');
+    if(seconds > 360) assert.ok(row.anchors.some(a=>a.eventId==='end'));
+  }
 }

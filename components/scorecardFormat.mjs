@@ -72,7 +72,7 @@ export function targetText(metric) {
   const target = num(metric?.target);
   if (target === null) return '';
   const wrap = num(metric?.targetWrap);
-  if (wrap !== null) return `${secondsText(target)} to reply, ${secondsText(wrap)} wait after the reply`;
+  if (wrap !== null) return `${secondsText(target)} to last reply · ${secondsText(wrap)} to snooze or close`;
   return secondsText(target);
 }
 
