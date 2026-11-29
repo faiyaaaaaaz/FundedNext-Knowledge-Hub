@@ -1068,6 +1068,22 @@ function timelineKind(turn) {
   if (machineMarker || /assign|attribute|close|snooze|open|sla/i.test(turn?.partType || '')) return 'event';
   return role;
 }
+function BatchRunner({ job }) {
+  if (!job?.runnerName && !job?.runnerEmail && !job?.createdBy) return null;
+  return <small className="batch-runner">Run by <strong>{job.runnerName || job.runnerEmail || job.createdBy}</strong>{job.runnerName && job.runnerEmail && job.runnerName !== job.runnerEmail ? ' · '+job.runnerEmail : ''}</small>;
+}
+
+function elapsedLabel(seconds) {
+  if (seconds === 0) return 'Same time';
+  const units = [[86400,'day'],[3600,'hour'],[60,'minute'],[1,'second']];
+  const parts = [];
+  for (const [size,unit] of units) {
+    const amount = Math.floor(seconds/size);
+    if (amount) parts.push(amount+' '+unit+(amount === 1 ? '' : 's'));
+    seconds %= size;
+  }
+  return parts.join(' and ')+' later';
+}
 function turnDomId(id) {
   return `audit-turn-${String(id || 'transcript').replace(/[^a-zA-Z0-9_-]/g, '-')}`;
 }
@@ -1327,6 +1343,12 @@ function comparisonTimeline(turns, result) {
       authorName: 'Timing not measurable',
       body: 'FRT, ART or AHT could not be measured for this conversation. The page shows where the measurement starts; newer audits no longer deduct marks for an unmeasurable result.',
     });
+  let previousAt = null;
+  for (const item of [...items].sort((a,b) => a.at-b.at)) {
+    if (!Number.isFinite(item.at) || item.at <= 0) continue;
+    item.elapsedLabel = previousAt === null ? 'Transcript start' : elapsedLabel(Math.round(item.at-previousAt));
+    previousAt = item.at;
+  }
   return [...items, ...metricEvents].sort((a, b) => Number(a.at || 0) - Number(b.at || 0));
 }
 
@@ -1916,7 +1938,7 @@ function ConversationReviewModal({ state, onClose, onSubmitDispute, onReviewDisp
                               ? 'Intercom event'
                               : turn.authorName}
                       </b>
-                      <time>{formatDate(new Date((turn.displayAt ?? turn.at) * 1000).toISOString())}</time>
+                      <time>{formatDate(new Date((turn.displayAt ?? turn.at) * 1000).toISOString())}{turn.elapsedLabel && <small className="turn-elapsed" title="Elapsed since the preceding Intercom message or event">{turn.elapsedLabel}</small>}</time>
                     </div>
                     <div className="transcript-message">
                       {state.translations?.[String(turn.id)] ? (
@@ -3129,6 +3151,7 @@ export default function Audits() {
                       <span>
                         Batch #{currentJob.id} · {currentJob.mode === 'direct' ? 'Direct conversation audit' : 'Priority sample'}
                       </span>
+                      <BatchRunner job={currentJob} />
                       <h2>{currentJob.stage || 'Preparing audit'}</h2>
                       <p>
                         {currentJob.status === 'completed'
@@ -3385,6 +3408,7 @@ export default function Audits() {
                               {auditAgentLabel(job)} · Audit #{job.id}
                             </b>
                             <small>{formatDate(job.createdAt)} · Structured result data only</small>
+                            <BatchRunner job={job} />
                           </span>
                           {job.scorecard === true && job.scoreSummary?.scorecard && (
                             <span className="history-scores scm-history-scores" aria-label="Scorecard summary">

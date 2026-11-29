@@ -176,7 +176,7 @@ function Sources({ sources }) {
   );
 }
 
-function Evidence({ items, onJump, canJump }) {
+function Evidence({ items, turns, agentId, onJump, canJump }) {
   if (!items?.length) return null;
   return (
     <div className="scm-evidence">
@@ -184,6 +184,12 @@ function Evidence({ items, onJump, canJump }) {
       <ul>
         {items.map((item, index) => {
           const target = { type: 'evidence', evidence: item };
+          const normalize = value => String(value || '').normalize('NFKC').replace(/[’‘]/g, "'").replace(/\s+/g,' ').trim().toLowerCase();
+          const quote = normalize(item.quote);
+          const replies = item.verified && !item.absence && item.speaker === 'agent' && quote && agentId
+            ? turns.filter(t => t.id && t.kind === 'agent' && String(t.authorId) === String(agentId) && ['comment','message','source','ticket_description'].includes(t.partType)) : [];
+          const cited = replies.find(t => Number(t.at) === Number(item.at) && normalize(t.body).includes(quote));
+          const matches = cited ? replies.filter(t => normalize(t.body) === normalize(cited.body)).sort((a,b) => a.at-b.at) : [];
           const when = formatDhaka(item.at);
           const quoted = item.verified && !item.absence && item.quote;
           return (
@@ -200,7 +206,7 @@ function Evidence({ items, onJump, canJump }) {
               <div className="scm-evidence-meta">
                 <span>{speakerLabel(item.speaker)}</span>
                 {when ? <time>{when}</time> : null}
-                <JumpButton target={target} onJump={onJump} canJump={canJump} />
+                {matches.length > 1 ? matches.map((t,i) => <JumpButton key={t.id} target={{type:'anchor',anchor:{eventId:t.id}}} label={`View ${i === 0 ? 'original' : 'repeat '+i} · ${formatDhaka(t.at)}`} onJump={onJump} canJump={canJump} />) : <JumpButton target={target} onJump={onJump} canJump={canJump} />}
               </div>
             </li>
           );
@@ -210,7 +216,7 @@ function Evidence({ items, onJump, canJump }) {
   );
 }
 
-function Finding({ finding, metrics, onJump, canJump }) {
+function Finding({ finding, metrics, turns, agentId, onJump, canJump }) {
   const text = String(finding.what || '');
   const times = new Set((finding.evidence || []).map(e => Number(e.at)).filter(Boolean));
   const mentioned = handlingEventAnchors(metrics || {}, 0).filter(a =>
@@ -245,7 +251,7 @@ function Finding({ finding, metrics, onJump, canJump }) {
         </div>
       ) : null}
       {events.map(anchor => <JumpButton key={anchor.eventId || anchor.at} target={{ type: 'anchor', anchor }} label={anchor.label} onJump={onJump} canJump={canJump} />)}
-      <Evidence items={finding.evidence} onJump={onJump} canJump={canJump} />
+      <Evidence turns={turns} agentId={agentId} items={finding.evidence} onJump={onJump} canJump={canJump} />
     </div>
   );
 }
@@ -444,7 +450,7 @@ export default function ScorecardVerdict({ result, turns = [], canReview = false
       return (
         <Row key={cause.key} id={id} level={3} open={!!open[id]} onToggle={() => toggle(id)} name={cause.label} chip={<Chip tone="risk">Marked</Chip>}>
           {cause.findings.map((finding, index) => (
-            <Finding key={index} finding={finding} metrics={result.metrics} onJump={onJump} canJump={canJump} />
+            <Finding key={index} finding={finding} turns={turns} agentId={result.agentId} metrics={result.metrics} onJump={onJump} canJump={canJump} />
           ))}
         </Row>
       );

@@ -218,3 +218,6 @@
 .scm-aht-stats dd[data-late="true"] {color:#a73736}
 [data-theme="dark"] .scm-aht-stats dd {color:#c5c0ff}
 [data-theme="dark"] .scm-aht-stats dd[data-late="true"] {color:#ffb6ad}
+
+.transcript-turn time .turn-elapsed {display:inline-block;margin-inline-start:6px;padding:1px 6px;border:1px solid var(--line);border-radius:5px;color:var(--ink);font-size:11px;font-weight:500;font-variant-numeric:tabular-nums}
+.batch-runner {display:block;color:var(--muted);overflow-wrap:anywhere}.batch-runner strong {color:var(--ink)}

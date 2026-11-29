@@ -29,7 +29,7 @@ function publicJob(row, enrichment = {}) {
   const meta = row?.metadata || {};
   const agentNames = [...new Set([...(meta.agentNames || []), ...(enrichment.agentNames || [])].map((item) => String(item || '').trim()).filter(Boolean))];
   return {
-    id: row?.id, createdAt: row?.created_at, createdBy: row?.user_email || row?.user_name || '',
+    id: row?.id, createdAt: row?.created_at, runnerName: row?.user_name || '', runnerEmail: row?.user_email || '', createdBy: row?.user_email || row?.user_name || '',
     status: meta.status || (row?.success ? 'completed' : 'failed'), mode: meta.mode || 'sample',
     stage: meta.stage || '', total: Number(meta.total || 0), processed: Number(meta.processed || 0),
     completed: Number(meta.completed || 0), skipped: Number(meta.skipped || 0), failed: Number(meta.failed || 0),
@@ -225,7 +225,7 @@ function auditTargetIds(item, meaningful) {
 // Only the Master Admin and Faiyaz may see who runs audits; everyone else gets the job without a creator.
 function hideJobCreator(payload) {
   if (!payload || typeof payload !== 'object') return payload;
-  const clean = (job) => (job && typeof job === 'object' && 'createdBy' in job ? { ...job, createdBy: '' } : job);
+  const clean = (job) => (job && typeof job === 'object' && 'createdBy' in job ? { ...job, createdBy: '', runnerName: '', runnerEmail: '' } : job);
   const out = { ...payload };
   if (out.job) out.job = clean(out.job);
   if (Array.isArray(out.jobs)) out.jobs = out.jobs.map((entry) => (entry?.job ? { ...entry, job: clean(entry.job) } : clean(entry)));
