@@ -2647,9 +2647,11 @@ export default function Audits() {
     setSavingAdmin(`snippet-${snippet.id}`);
     setError('');
     try {
-      await request('update-audit-snippet', { id: snippet.id, ...updates });
-      await bootstrap();
-      setView('snippets');
+      const { snippet: saved } = await request('update-audit-snippet', { id: snippet.id, ...updates });
+      setData(current => ({
+        ...current,
+        auditSnippets: current.auditSnippets.map(item => String(item.id) === String(snippet.id) ? { ...saved, id: item.id } : item),
+      }));
       setNotice('Audit snippet saved.');
     } catch (err) {
       setError(err.message);
