@@ -7,6 +7,7 @@ import '../styles/refresh.css';
 import '../styles/okr-theme.css';
 import '../styles/scorecards.css';
 import '../styles/scorecard-modal.css';
+import '../styles/key-vault.css';
 import { useEffect } from 'react';
 import Head from 'next/head';
 import InteractionFeedback from '../components/InteractionFeedback';

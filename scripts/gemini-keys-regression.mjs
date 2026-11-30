@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import { parseGeminiLine, geminiEntries, checkNewGeminiKeys, maskedKey } from '../lib/geminiKeys.mjs';
+const A = 'AIzaSyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', B = 'AIzaSyBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB', C = 'AIzaSyCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC';
+assert.deepEqual(parseGeminiLine(`Sana: ${A}`), { name: 'Sana', key: A });
+assert.deepEqual(parseGeminiLine(A, 2), { name: 'Key 3', key: A });
+assert.equal(geminiEntries(['', `One: ${A}`, '  ', `Two: ${B}`]).length, 2);
+const saved = [`Sana: ${A}`, `Shanto: ${B}`];
+assert.deepEqual(checkNewGeminiKeys(saved, [`Zed: ${C}`]), [], 'a new key is accepted');
+assert.match(checkNewGeminiKeys(saved, [`Other: ${A}`])[0], /already saved as "Sana"/, 'the same key under another name is refused');
+assert.match(checkNewGeminiKeys(saved, [`Sana: ${A}`])[0], /already saved/, 're-pasting the identical entry is refused');
+assert.deepEqual(checkNewGeminiKeys(saved, [`Sana: ${C}`]), [], 'the same name with a different key replaces it');
+assert.match(checkNewGeminiKeys(saved, [`X: ${C}`, `Y: ${C}`])[0], /repeats the key already entered as "X"/, 'the same key twice in one paste is refused');
+assert.match(checkNewGeminiKeys(saved, ['Bad: hello'])[0], /does not look like a Google API key/);
+assert.match(checkNewGeminiKeys(saved, [C])[0] || 'ok', /ok/, 'a bare key is accepted');
+assert.equal(maskedKey(A), 'AIza' + '•'.repeat(12)); assert.equal(maskedKey(''), '');
+console.log('gemini keys: all scenarios passed');

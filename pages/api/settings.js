@@ -1,5 +1,5 @@
 import {
-  authenticateRequest, saveKeys, keysStatus, getAgentAccessStatus,
+  authenticateRequest, saveKeys, keysStatus, getAgentAccessStatus, geminiKeyEntryAt, removeGeminiKeyEntry,
   revokeAgentSessions, setMasterPassword, disableMasterPassword, logActivity, supabaseAdmin
 } from '../../lib/server';
 
@@ -20,6 +20,20 @@ export default async function handler(req, res) {
 
     if (req.method === 'POST') {
       const body = req.body || {};
+      const audit = (eventType, metadata) => logActivity({ actorRole: access.role, sessionId: access.sessionId, userName: access.name, userEmail: access.email, authProvider: access.authProvider, eventType, success: true, metadata });
+      if (body.vaultAction === 'reveal-gemini-key') {
+        // The key is returned only on request, only to an admin, never cached, and every reveal is logged by key name.
+        const entry = await geminiKeyEntryAt(Number(body.index));
+        if (!entry) return res.status(404).json({ error: 'That key no longer exists. Refresh the list.' });
+        await audit('api_key_revealed', { provider: 'gemini', name: entry.name, purpose: body.purpose === 'copy' ? 'copy' : 'reveal' });
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(200).json({ name: entry.name, key: entry.key });
+      }
+      if (body.vaultAction === 'remove-gemini-key') {
+        const removed = await removeGeminiKeyEntry(Number(body.index), String(body.name || ''));
+        await audit('api_key_removed', { provider: 'gemini', name: removed.name });
+        return res.status(200).json({ ok: true, ...(await fullStatus(access)) });
+      }
       const { intercomToken, openaiKey, groqKey, geminiKeys, embeddingProvider, chatModel, chatProvider, chatPrompt, allowedGoogleDomains, smartRetrieval, normalUserGptFallback, adminAutoFallback, fallbackProvider, fallbackModel } = body;
       await saveKeys({ intercomToken, openaiKey, groqKey, geminiKeys, embeddingProvider, chatModel, chatProvider, chatPrompt, allowedGoogleDomains, smartRetrieval, normalUserGptFallback, adminAutoFallback, fallbackProvider, fallbackModel });
       if (body.agentPassword) return res.status(400).json({ error: 'Agent password login is disabled. Agents must use Google.' });
@@ -39,6 +53,6 @@ export default async function handler(req, res) {
 
     return res.status(405).json({ error: 'Method not allowed' });
   } catch (e) {
-    return res.status(500).json({ error: e.message });
+    return res.status(e.status || 500).json({ error: e.message });
   }
 }
