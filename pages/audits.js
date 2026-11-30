@@ -2596,6 +2596,21 @@ export default function Audits() {
     }
   }
 
+  const verdictRefresh = useRef(0);
+  async function refreshVerdictSummaries() {
+    const revision = ++verdictRefresh.current;
+    try {
+      const response = await fetch('/api/audits?action=bootstrap', { headers: headers() });
+      if (!response.ok) throw new Error();
+      const fresh = await response.json();
+      if (revision === verdictRefresh.current) {
+        setData(current => ({ ...current, jobs: fresh.jobs, auditSnippets: fresh.auditSnippets, auditDisputes: fresh.auditDisputes }));
+      }
+    } catch {
+      if (revision === verdictRefresh.current) setError('Verdict saved. Refresh audit history or snippets to see the latest summary.');
+    }
+  }
+
   async function editAuditScore(result, metric, score, originalScore, reason) {
     try {
       const response = await request('edit-ai-score', { resultId: result.id, metric, score, originalScore, reason });
@@ -2606,12 +2621,7 @@ export default function Audits() {
           ? 'Score correction saved and audit guidance added.'
           : 'Score correction saved. The snippet is inactive because no supporting FAQ or Notice was found.',
       );
-      fetch(`/api/audits?action=bootstrap`, { headers: { 'x-app-session': session } })
-        .then((response) => (response.ok ? response.json() : null))
-        .then((fresh) => {
-          if (fresh) setData(fresh);
-        })
-        .catch(() => {});
+      void refreshVerdictSummaries();
     } catch (err) {
       setError(err.message);
       throw err;
@@ -2628,7 +2638,7 @@ export default function Audits() {
       setComparison((current) =>
         current?.result && String(current.result.id) === String(result.id) ? { ...current, result: { ...current.result, ...updated } } : current,
       );
-      await bootstrap();
+      void refreshVerdictSummaries();
       setNotice('Score recalculated. The correction is available in Audit snippets for verification.');
     } catch (err) {
       setError(err.message);
