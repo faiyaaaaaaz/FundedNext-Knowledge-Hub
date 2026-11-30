@@ -599,7 +599,7 @@ function ThresholdGroup({ title, value, onChange, note }) {
   );
 }
 
-function AuditSnippetEditor({ snippet, busy, onSave, onDelete }) {
+function AuditSnippetEditor({ snippet, busy, onSave, onDelete, onVerify }) {
   const [draft, setDraft] = useState({
     title: snippet.title || '',
     triggerTerms: snippet.triggerTerms || '',
@@ -620,11 +620,11 @@ function AuditSnippetEditor({ snippet, busy, onSave, onDelete }) {
     <article className={`audit-snippet-card ${draft.active ? '' : 'inactive'}`}>
       <header>
         <div>
-          <span>{draft.active ? 'Active audit guidance' : 'Inactive audit guidance'}</span>
+          <span>{[snippet.sourceType, ({pending:'Awaiting verification',needs_review:'Needs review',verified:'Verified'})[snippet.verification] || (draft.active ? 'Active guidance' : 'Inactive guidance')].filter(Boolean).join(' · ')}</span>
           <h3>{draft.title || `Audit snippet #${snippet.id}`}</h3>
         </div>
         <label>
-          <input type="checkbox" checked={draft.active} onChange={(event) => setDraft({ ...draft, active: event.target.checked })} /> Active
+          <input type="checkbox" disabled={busy || (snippet.verification && snippet.verification !== 'verified')} checked={draft.active} onChange={(event) => setDraft({ ...draft, active: event.target.checked })} /> Active
         </label>
       </header>
       <label>
@@ -639,6 +639,8 @@ function AuditSnippetEditor({ snippet, busy, onSave, onDelete }) {
         Audit instruction
         <textarea rows={5} value={draft.instruction} onChange={(event) => setDraft({ ...draft, instruction: event.target.value })} />
       </label>
+      {snippet.justification && <section><strong>Reviewer justification</strong><p>{snippet.justification}</p>{snippet.oldScore != null && <p>Changed from {String(snippet.oldScore)} to {String(snippet.score)}</p>}</section>}
+      {snippet.verificationNote && <p>{snippet.verificationNote}</p>}
       <div className="audit-snippet-meta">
         <span>Approved {formatDate(snippet.approvedAt || snippet.createdAt)}</span>
         <span>{snippet.evidence?.length || 0} FAQ/Notice references</span>
@@ -649,7 +651,7 @@ function AuditSnippetEditor({ snippet, busy, onSave, onDelete }) {
           <summary>Supporting FAQ and Notice references</summary>
           {snippet.evidence.map((item, index) => (
             <div key={`${item.url || item.title || 'evidence'}-${index}`}>
-              <b>{item.kind || 'Knowledge'}</b>
+              <b>{item.kind || 'Knowledge'}</b>{item.quote && <blockquote>{item.quote}</blockquote>}
               {item.url ? (
                 <a href={item.url} target="_blank" rel="noreferrer">
                   {item.title || item.url} ↗
@@ -662,6 +664,7 @@ function AuditSnippetEditor({ snippet, busy, onSave, onDelete }) {
         </details>
       )}
       <footer>
+        <button disabled={busy} onClick={() => onVerify(snippet)}>Verify and rewrite rule as per FAQ and notices</button>
         <button className="danger" disabled={busy} onClick={() => onDelete(snippet)}>
           Delete
         </button>
@@ -2621,11 +2624,23 @@ export default function Audits() {
       setComparison((current) =>
         current?.result && String(current.result.id) === String(result.id) ? { ...current, result: { ...current.result, ...updated } } : current,
       );
-      setNotice('Scorecard verdict changed. The score was recalculated and the original verdict stays in the edit history.');
+      await bootstrap();
+      setNotice('Score recalculated. The correction is available in Audit snippets for verification.');
     } catch (err) {
       setError(err.message);
       throw err;
     }
+  }
+
+  async function verifyAuditSnippet(snippet) {
+    setSavingAdmin('snippet-'+snippet.id);
+    setError('');
+    try {
+      const response = await request('verify-audit-snippet', {id: snippet.id});
+      setData(current => ({...current, auditSnippets: current.auditSnippets.map(s => String(s.id) === String(snippet.id) ? response.snippet : s)}));
+      setNotice(response.snippet.active ? 'Verified rule is active for future audits.' : 'See the verification explanation on this snippet.');
+    } catch (err) { setError(err.message); }
+    finally { setSavingAdmin(''); }
   }
 
   async function saveAuditSnippet(snippet, updates) {
@@ -2635,7 +2650,7 @@ export default function Audits() {
       await request('update-audit-snippet', { id: snippet.id, ...updates });
       await bootstrap();
       setView('snippets');
-      setNotice('Audit snippet updated. Future audits will use the saved guidance.');
+      setNotice('Audit snippet saved.');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -3581,7 +3596,7 @@ export default function Audits() {
                       key={`${snippet.id}-${snippet.updatedAt || ''}`}
                       snippet={snippet}
                       busy={savingAdmin === `snippet-${snippet.id}`}
-                      onSave={saveAuditSnippet}
+                      onVerify={verifyAuditSnippet} onSave={saveAuditSnippet}
                       onDelete={deleteAuditSnippet}
                     />
                   ))}

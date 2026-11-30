@@ -29,7 +29,7 @@ const checks = [
   [auditPage.includes('history-scores') && auditApi.includes('scoreSummary'), 'history shows color-ready score summaries']
   ,[auditLib.includes('preya@nextventures.io') && auditLib.includes('canReviewAuditDisputes'), 'audit dispute decisions are restricted to the named reviewers']
   ,[auditApi.includes("action === 'update-audit-snippet'") && auditApi.includes("action === 'delete-audit-snippet'"), 'audit snippets can be edited and deleted through restricted endpoints']
-  ,[auditApi.includes('evidenceCheckedAt') && auditApi.includes("['FAQ','Notice'].includes(item.kind)"), 'approval performs a fresh FAQ and Notice evidence check']
+  ,[auditApi.includes('snippetDraftVersion = 1') && auditApi.includes('loadReferencedFaqEvidence(sb,requested)') && auditApi.includes("['FAQ','Notice'].includes(e.kind)"), 'approval queues guidance for FAQ and Notice verification']
   ,[auditPage.includes("setView('disputes')") && auditPage.includes("setView('snippets')"), 'auditor admin exposes separate dispute and snippet sections']
   ,[auditLib.includes('row.metadata?.active !== false'), 'inactive audit guidance is excluded from future audits']
   ,[answerDisputeApi.includes('EXACT FAQ REQUESTED BY REVIEWER') && answerDisputeApi.includes('loadReferencedFaqEvidence'), 'answer disputes load a reviewer-cited FAQ URL before drafting a correction']
