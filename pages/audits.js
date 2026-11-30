@@ -2143,8 +2143,8 @@ export default function Audits() {
     return result;
   }
 
-  async function bootstrap(token = session, visit = false) {
-    setLoading(true);
+  async function bootstrap(token = session, visit = false, { historyOnly = false } = {}) {
+    if (!historyOnly) setLoading(true);
     setError('');
     try {
       const response = await fetch('/api/audits?action=bootstrap' + (visit ? '&visit=1' : ''), { headers: { 'x-app-session': token } });
@@ -2152,6 +2152,10 @@ export default function Audits() {
       if (!response.ok) {
         if (response.status === 403) setAccessDenied(true);
         throw new Error(result.error || 'Could not load Conversation Audit.');
+      }
+      if (historyOnly) {
+        setData(current => ({ ...current, jobs: result.jobs }));
+        return;
       }
       setData(result);
       setSelectedAgents([]);
@@ -2176,7 +2180,7 @@ export default function Audits() {
     } catch (err) {
       setError(err.message);
     } finally {
-      setLoading(false);
+      if (!historyOnly) setLoading(false);
     }
   }
 
@@ -2241,7 +2245,7 @@ export default function Audits() {
       setCurrentJob(result.job);
       setView('results');
       await runQueue(result.job.id);
-      await bootstrap(session);
+      await bootstrap(session, false, { historyOnly: true });
     } catch (err) {
       setError(err.message);
       setRunning(false);
@@ -2264,7 +2268,7 @@ export default function Audits() {
       setResults([]);
       setView('results');
       await runQueue(result.job.id);
-      await bootstrap(session);
+      await bootstrap(session, false, { historyOnly: true });
     } catch (err) {
       setError(err.message);
       setRunning(false);
