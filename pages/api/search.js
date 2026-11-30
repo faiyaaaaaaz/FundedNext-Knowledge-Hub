@@ -384,7 +384,7 @@ export default async function handler(req, res) {
   let requestLogId = null;
   let requestMetadata = {};
   const reviewTrace = { version: 1, prompts: {}, attempts: [] };
-  async function tracedAnswerCall(key, model, messages, baseUrl, geminiPool) {
+  async function tracedAnswerCall(key, model, messages, baseUrl, geminiPool, callOptions = {}) {
     const promptId = sha256(JSON.stringify(messages));
     reviewTrace.prompts[promptId] = messages;
     const attempt = { model, provider: geminiPool ? 'gemini' : /groq/.test(baseUrl || '') ? 'groq' : 'openai', promptId, startedAt: new Date().toISOString(), status: 'started' };
@@ -393,7 +393,7 @@ export default async function handler(req, res) {
     const attemptStart = Date.now();
     try {
       const modelRequest = geminiPool
-        ? geminiChatDetailed(geminiPool, model, messages)
+        ? geminiChatDetailed(geminiPool, model, messages, callOptions)
         : openaiChatDetailed(key, model, messages, baseUrl);
       // Preserve the trace write, but overlap its database latency with the
       // provider request instead of delaying every answer attempt before it.
@@ -527,8 +527,9 @@ export default async function handler(req, res) {
             sb, question, product: selectedProduct, modelLabel,
             embed: (texts) => getEmbeddings(embeddingProvider, embeddingKey, texts),
             chat: async (messages) => {
-              try { return await tracedAnswerCall(null, directModel, messages, null, geminiKeyPool); }
-              catch (error) { if (directModel !== chatModel) return await tracedAnswerCall(null, chatModel, messages, null, geminiKeyPool); throw error; }
+              // The stronger model gets one short attempt because it can hang under load; the configured fast model then answers well inside the 60s limit.
+              try { return await tracedAnswerCall(null, directModel, messages, null, geminiKeyPool, { timeoutMs: 20000, maxAttempts: 1 }); }
+              catch (error) { if (directModel !== chatModel) return await tracedAnswerCall(null, chatModel, messages, null, geminiKeyPool, { timeoutMs: 22000 }); throw error; }
             },
             notices: async () => {
               try {
