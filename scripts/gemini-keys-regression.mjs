@@ -10,7 +10,11 @@ assert.match(checkNewGeminiKeys(saved, [`Other: ${A}`])[0], /already saved as "S
 assert.match(checkNewGeminiKeys(saved, [`Sana: ${A}`])[0], /already saved/, 're-pasting the identical entry is refused');
 assert.deepEqual(checkNewGeminiKeys(saved, [`Sana: ${C}`]), [], 'the same name with a different key replaces it');
 assert.match(checkNewGeminiKeys(saved, [`X: ${C}`, `Y: ${C}`])[0], /repeats the key already entered as "X"/, 'the same key twice in one paste is refused');
-assert.match(checkNewGeminiKeys(saved, ['Bad: hello'])[0], /does not look like a Google API key/);
+assert.match(checkNewGeminiKeys(saved, ['Bad: hello'])[0], /does not look like an API key/);
+const D = 'AQ.Ab8RN6FAKEFAKEFAKEFAKE_fakefakefakefakefake-FAKE', E = 'AQ.Ab8RN6OTHEROTHEROTHEROT_otherotherotherother-OTHR';
+assert.deepEqual(checkNewGeminiKeys(saved, [`Pial: ${D}`]), [], 'the newer AQ. key format is accepted');
+assert.match(checkNewGeminiKeys([`Pial: ${D}`], [`Again: ${D}`])[0], /already saved as \"Pial\"/, 'duplicates are caught for the AQ. format too');
+assert.deepEqual(checkNewGeminiKeys(saved, [`A1: ${D}`, `A2: ${E}`]), [], 'two different AQ. keys are fine');
 assert.match(checkNewGeminiKeys(saved, [C])[0] || 'ok', /ok/, 'a bare key is accepted');
 assert.equal(maskedKey(A), 'AIza' + '•'.repeat(12)); assert.equal(maskedKey(''), '');
 console.log('gemini keys: all scenarios passed');

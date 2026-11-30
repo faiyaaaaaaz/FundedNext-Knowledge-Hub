@@ -88,7 +88,7 @@ export default function GeminiKeyVault({ status, headers, onStatus, handleAuthLo
     const lines = draft.split('\n').map((line) => line.trim()).filter(Boolean);
     if (!lines.length) { setAddError('Paste at least one key.'); return; }
     // A fast check for the same key twice in one paste; the server checks against everything already saved.
-    const keys = lines.map((line) => { const at = line.indexOf(':'); return at > 0 && !/^AIza/.test(line.slice(0, at).trim()) ? line.slice(at + 1).trim() : line; });
+    const keys = lines.map((line) => { const at = line.indexOf(':'); return at > 0 ? line.slice(at + 1).trim() : line; });
     const repeated = keys.find((key, i) => keys.indexOf(key) !== i);
     if (repeated) { setAddError('The same key appears twice in what you pasted. Each key can be added only once.'); return; }
     setAddBusy(true); setAddError('');
@@ -114,7 +114,7 @@ export default function GeminiKeyVault({ status, headers, onStatus, handleAuthLo
 
       {adding && (
         <div className="kv-add">
-          <label htmlFor="kv-draft">One key per line, as <code>Name: AIzaSy...</code> (a name is optional)</label>
+          <label htmlFor="kv-draft">One key per line, as <code>Name: your-key</code> (a name is optional)</label>
           <textarea id="kv-draft" value={draft} onChange={(event) => { setDraft(event.target.value); setAddError(''); }} rows={4} spellCheck={false} placeholder={'Sana: AIzaSyXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\nShanto: AIzaSyYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYY'} />
           {addError && <p className="kv-error" role="alert">{addError}</p>}
           <div className="kv-add-actions">
