@@ -1,5 +1,5 @@
 import { referencedFaqs, loadReferencedFaqEvidence } from '../../lib/referencedAuditFaqs';
-import { editDraft, disputeDraft, combineSnippets } from '../../lib/auditSnippetDrafts.mjs';
+import { editDraft, disputeDraft, combineSnippets , persistSnippetDraft } from '../../lib/auditSnippetDrafts.mjs';
 import { translationBatches, parseTranslations } from '../../lib/transcriptTranslation.mjs';
 import { handleScoreAction } from '../../lib/scorecardApi';
 import { scoreScorecardTarget, scorecardResultFields, ticketTargetIds } from '../../lib/scorecardAudit';
@@ -103,7 +103,7 @@ async function snippetDraftList(sb, disputeRows) {
 }
 
 async function materializeDraft(sb, access, id) {
-  if (!(Number(id) < 0)) return;
+  if (!(Number(id) < 0)) return String(id);
   const n = -Number(id), sourceId = Math.floor(n/100000), slot = n%100000;
   const dispute = slot === 99999;
   const origin = checked(await sb.from('activity_logs').select('id,metadata').eq('id',sourceId)
@@ -111,8 +111,7 @@ async function materializeDraft(sb, access, id) {
   const e = origin?.metadata?.scorecard?.edits?.[slot-1];
   if (!origin || (dispute ? origin.metadata.status !== 'approved' : !e)) throw Error('Correction history unavailable.');
   const draft = dispute ? disputeDraft(origin) : editDraft(origin,e,slot-1);
-  checked(await sb.from('activity_logs').upsert({id:draft.id, event_type:'conversation_audit_correction',success:true,
-    actor_role:access.role,user_name:access.name,user_email:access.email,metadata:draft},{onConflict:'id',ignoreDuplicates:true}), 'Could not prepare correction');
+  return persistSnippetDraft(sb,draft,access);
 }
 
 async function loadAuditAdminData(sb) {
@@ -1036,9 +1035,10 @@ export default async function handler(req, res) {
       const savedSnippet = decision === 'approved' ? disputeDraft({id:row.id,metadata}) : null;
       return res.json({ dispute: { id: row.id, createdAt: row.created_at, submittedBy: row.user_name || row.user_email || '', submittedByEmail: row.user_email || '', ...metadata }, snippet: savedSnippet });
     }
+    const requestedSnippetId = body.id;
     if (['verify-audit-snippet','update-audit-snippet','delete-audit-snippet'].includes(action)) {
       if (access.external || !canReviewAuditDisputes(access)) return res.status(403).json({error:'A signed-in audit reviewer is required.'});
-      await materializeDraft(sb,access,body.id);
+      body.id = await materializeDraft(sb,access,requestedSnippetId);
     }
     if (action === 'verify-audit-snippet') {
       const id=String(body.id);
@@ -1079,7 +1079,7 @@ export default async function handler(req, res) {
       const metadata={...m,active,verification:active?'verified':'needs_review',verificationNote:String(review.explanation||'').slice(0,1500),evidence,justification:reason,updatedAt:new Date().toISOString(),updatedBy:access.name||access.email};
       if(active){metadata.instruction=review.instruction.trim().slice(0,6000);metadata.triggerTerms=String(review.triggerTerms||'').slice(0,1200);}
       checked(await sb.from('activity_logs').update({metadata}).eq('id',id).eq('event_type','conversation_audit_correction').eq('metadata',JSON.stringify(m)).select('id').single(),'Snippet changed while verifying. Refresh and retry');
-      return res.json({snippet:{...metadata,id}});
+      return res.json({snippet:{...metadata,id:requestedSnippetId}});
     }
     if (action === 'update-audit-snippet') {
       if (!canReviewAuditDisputes(access)) return res.status(403).json({ error: 'Only Faiyaz, Preya, or Master Admin can edit audit snippets.' });
@@ -1095,8 +1095,8 @@ export default async function handler(req, res) {
     if (action === 'delete-audit-snippet') {
       if (!canReviewAuditDisputes(access)) return res.status(403).json({ error: 'Only Faiyaz, Preya, or Master Admin can delete audit snippets.' });
       const id = String(body.id || '');
-      if(Number(id)<0) {
-        checked(await sb.from('activity_logs').update({metadata:{active:false,archived:true}}).eq('id',id).eq('event_type','conversation_audit_correction'),'Could not archive snippet');
+      if(Number(requestedSnippetId)<0) {
+        checked(await sb.from('activity_logs').update({metadata:{id:Number(requestedSnippetId),draftKey:Number(requestedSnippetId),active:false,archived:true}}).eq('id',id).eq('event_type','conversation_audit_correction'),'Could not archive snippet');
       } else checked(await sb.from('activity_logs').delete().eq('id',id).eq('event_type','conversation_audit_correction'),'Could not delete snippet');
       return res.json({ deleted: id });
     }
