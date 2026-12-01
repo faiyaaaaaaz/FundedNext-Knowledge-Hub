@@ -221,3 +221,15 @@
 
 .transcript-turn time .turn-elapsed {display:inline-block;margin-inline-start:6px;padding:1px 6px;border:1px solid var(--line);border-radius:5px;color:var(--ink);font-size:11px;font-weight:500;font-variant-numeric:tabular-nums}
 .batch-runner {display:block;color:var(--muted);overflow-wrap:anywhere}.batch-runner strong {color:var(--ink)}
+.audit-shell .batch-facts{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;white-space:normal}
+.audit-shell .batch-fact{display:inline-flex;align-items:center;gap:9px;padding:8px 11px;border:1px solid rgba(139,126,255,.3);border-radius:10px;background:rgba(114,97,238,.1);text-align:left}
+.audit-shell .batch-fact i{display:grid;place-items:center;width:29px;height:29px;flex:0 0 29px;border-radius:8px;color:#b0a7ff;background:rgba(125,108,245,.2);font-style:normal;font-size:16px}
+.audit-shell .batch-fact>span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.audit-shell .batch-fact small{font-size:10px;letter-spacing:.06em;color:var(--audit-muted);white-space:normal}
+.audit-shell .batch-fact strong{font-size:12px;color:var(--audit-text);white-space:normal;overflow-wrap:anywhere}
+.audit-shell .batch-owner{border-color:rgba(86,195,169,.3);background:rgba(45,162,133,.1)}
+.audit-shell .batch-owner i{color:#71dfbd;background:rgba(45,162,133,.18)}
+.audit-shell .history-identity .batch-facts{margin:8px 0 0}
+.audit-shell .history-identity .batch-fact{padding:5px 8px}
+[data-theme="light"] .audit-shell .batch-fact{background:#f0edff;border-color:#d1c9f5}
+[data-theme="light"] .audit-shell .batch-owner{background:#e9f7f2;border-color:#bbe2d4}

@@ -37,7 +37,7 @@ function publicJob(row, enrichment = {}) {
     completed: Number(meta.completed || 0), skipped: Number(meta.skipped || 0), failed: Number(meta.failed || 0),
     evaluations: Number(meta.evaluations || 0), scorecard: meta.scorecard === 2, currentConversationId: meta.currentConversationId || null,
     pauseRequested: !!meta.pauseRequested, cancelRequested: !!meta.cancelRequested,
-    filters: meta.filters || {}, seed: meta.seed || '', rubricVersion: meta.rubricVersion || AUDIT_RUBRIC_VERSION,
+    conversationPeriod: enrichment.conversationPeriod || null, filters: meta.filters || {}, seed: meta.seed || '', rubricVersion: meta.rubricVersion || AUDIT_RUBRIC_VERSION,
     updatedAt: meta.updatedAt || row?.created_at, finishedAt: meta.finishedAt || '', error: meta.error || '', directIds: meta.directIds || [], agentNames,
     scoreSummary: enrichment.scoreSummary || meta.scoreSummary || null,
     timingSummary: enrichment.timingSummary || meta.timingSummary || null,
@@ -131,6 +131,11 @@ async function loadAuditAdminData(sb) {
     disputes: (disputeRows || []).map((row) => ({ id: row.id, createdAt: row.created_at, submittedBy: row.user_name || row.user_email || '', submittedByEmail: row.user_email || '', ...(row.metadata || {}), result: byId.get(String(row.metadata?.resultId || '')) || null })),
     snippets: combineSnippets((correctionRows || []).map((row) => ({ id: row.id, createdAt: row.created_at, createdBy: row.user_name || row.user_email || '', active: row.metadata?.active !== false, title: row.metadata?.title || 'Approved audit guidance', instruction: row.metadata?.instruction || '', triggerTerms: row.metadata?.triggerTerms || '', evidence: row.metadata?.evidence || [], ...(row.metadata || {}) })), drafts)
   };
+}
+
+function conversationPeriod(rows) {
+  const dates = rows.map(row => row.conversationDate).filter(value => value && Number.isFinite(Date.parse(value))).sort();
+  return dates.length ? { from: dates[0], to: dates[dates.length - 1] } : null;
 }
 
 function auditTriggerTerms(...values) {
@@ -695,6 +700,7 @@ export default async function handler(req, res) {
     if (req.method === 'GET' && action === 'job') {
       let job = publicJob(await loadJob(sb, req.query.id)); let results = await loadResults(sb, req.query.id);
       if (permission === 'self') results = results.filter((result) => resultOwnedBy(result, access.email, identity.agentIds));
+      job.conversationPeriod = conversationPeriod(results);
       if (!results.length && permission === 'self') return res.status(403).json({ error: 'This audit does not contain a result assigned to your email.' });
       if (permission === 'self') job = { ...job, total: results.length, processed: results.length, completed: results.filter((item) => item.status === 'completed').length, evaluations: results.length, skipped: 0, failed: 0, currentConversationId: null, filters: {}, agentNames: [...new Set(results.map((item) => item.agentName).filter(Boolean))] };
       if (!access.external && req.query.visit === '1') await recordView('audit_batch_opened', {jobId:String(job.id)});
@@ -735,7 +741,7 @@ export default async function handler(req, res) {
       const jobIds = (jobs || []).map((row) => String(row.id));
       let recentResults = [];
       if (jobIds.length) {
-        const resultQuery = await sb.from('activity_logs').select('id,jobId:metadata->>jobId,status:metadata->>status,agentId:metadata->>agentId,agentName:metadata->>agentName,agentEmail:metadata->>agentEmail,audit:metadata->audit,metrics:metadata->metrics,scorecard:metadata->scorecardLite').eq('event_type', 'conversation_audit_result').in('metadata->>jobId', jobIds).limit(5000);
+        const resultQuery = await sb.from('activity_logs').select('id,jobId:metadata->>jobId,status:metadata->>status,agentId:metadata->>agentId,agentName:metadata->>agentName,agentEmail:metadata->>agentEmail,conversationDate:metadata->>conversationDate,audit:metadata->audit,metrics:metadata->metrics,scorecard:metadata->scorecardLite').eq('event_type', 'conversation_audit_result').in('metadata->>jobId', jobIds).limit(5000);
         if (!resultQuery.error) recentResults = resultQuery.data || [];
       }
       recentResults = recentResults.map((row) => ({ ...row }));
@@ -766,6 +772,7 @@ export default async function handler(req, res) {
         const scores = scoresByJob.get(id) || []; const average = (key) => scores.length ? Number((scores.reduce((sum, audit) => sum + Number(audit?.[key] || 0), 0) / scores.length).toFixed(2)) : null;
         const quality = average('quality'); const efficiency = average('efficiency'); const process = average('complexity');
         const visible = publicJob(row, { agentNames: [...filterNames, ...(namesByJob.get(id) || [])], scoreSummary: scores.length ? { quality, efficiency, process, final: Number(((quality + efficiency + process) / 3).toFixed(2)) } : (scorecardsByJob.get(id)?.length ? (() => { const list = scorecardsByJob.get(id); return { scorecard: true, evaluated: list.length, avgScore: Number((list.reduce((sum, item) => sum + Number(item.total || 0), 0) / list.length * 100).toFixed(1)), passRate: Number((list.filter((item) => item.passed).length / list.length * 100).toFixed(1)), criticalFailures: list.filter((item) => item.critical?.failed).length, final: Number((list.reduce((sum, item) => sum + Number(item.total || 0), 0) / list.length * 10).toFixed(2)) }; })() : null), timingSummary: timingByJob.get(id)?.length ? summarizeTiming(timingByJob.get(id)) : null });
+        visible.conversationPeriod = conversationPeriod(recentResults.filter(result => String(result.jobId) === id));
         return permission === 'self' ? { ...visible, total: scores.length, processed: scores.length, completed: scores.length, evaluations: scores.length, skipped: 0, failed: 0, currentConversationId: null, filters: {} } : visible;
       });
       const canReviewDisputes = !access.external && canReviewAuditDisputes(access);

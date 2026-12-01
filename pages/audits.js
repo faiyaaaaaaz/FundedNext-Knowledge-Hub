@@ -1074,10 +1074,15 @@ function timelineKind(turn) {
 function isFailedEvaluation(result) {
   return result.scorecard ? ['fail','critical_fail'].includes(result.scorecard.outcome) : /below pass|fail/i.test(result.audit?.resolutionStatus || '');
 }
-function BatchRunner({ job }) {
-  const period = job?.filters?.from || job?.filters?.to ? [job.filters.from || 'Any start date',job.filters.to || 'Any end date'].join(' – ') : job?.mode === 'direct' ? 'Selected conversation IDs' : 'Date range unavailable';
+function BatchRunner({ job, results = [] }) {
   if (!job) return null;
-  return <small className="batch-runner">Audit period · {period} · Run by <strong>{job.runnerName || job.runnerEmail || job.createdBy}</strong>{job.runnerName && job.runnerEmail && job.runnerName !== job.runnerEmail ? ' · '+job.runnerEmail : ''}</small>;
+  const dates = results.map(item => item.conversationDate).filter(value => value && Number.isFinite(Date.parse(value))).sort();
+  const selected = job.filters?.from || job.filters?.to;
+  const formatDay = value => value && Number.isFinite(Date.parse(value)) ? new Date(value.length === 10 ? value + 'T12:00:00+06:00' : value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Dhaka' }) : '';
+  const from = formatDay(selected ? job.filters.from : job.conversationPeriod?.from || dates[0]);
+  const to = formatDay(selected ? job.filters.to : job.conversationPeriod?.to || dates[dates.length - 1]);
+  const period = from && to && from !== to ? `${from} – ${to}` : from || to || 'Unavailable';
+  return <span className="batch-facts"><span className="batch-fact"><i aria-hidden="true">▦</i><span><small>{selected ? 'AUDIT PERIOD' : 'CONVERSATION DATES'}</small><strong>{period}</strong></span></span><span className="batch-fact batch-owner"><i aria-hidden="true">◉</i><span><small>RUN BY</small><strong>{job.runnerName || job.runnerEmail || job.createdBy || 'Unavailable'}</strong>{job.runnerName && job.runnerEmail && job.runnerName !== job.runnerEmail && <small>{job.runnerEmail}</small>}</span></span></span>;
 }
 
 function elapsedLabel(seconds) {
@@ -3187,7 +3192,7 @@ export default function Audits() {
                       <span>
                         Batch #{currentJob.id} · {currentJob.mode === 'direct' ? 'Direct conversation audit' : 'Priority sample'}
                       </span>
-                      <BatchRunner job={currentJob} />
+                      <BatchRunner job={currentJob} results={results} />
                       <h2>{currentJob.stage || 'Preparing audit'}</h2>
                       <p>
                         {currentJob.status === 'completed'
