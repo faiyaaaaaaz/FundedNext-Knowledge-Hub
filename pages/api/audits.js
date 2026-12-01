@@ -3,7 +3,7 @@ import { editDraft, disputeDraft, combineSnippets , persistSnippetDraft } from '
 import { translationBatches, parseTranslations } from '../../lib/transcriptTranslation.mjs';
 import { handleScoreAction } from '../../lib/scorecardApi';
 import { scoreScorecardTarget, scorecardResultFields, ticketTargetIds } from '../../lib/scorecardAudit';
-import { ticketTurns } from '../../lib/scorecards.mjs';
+import { ticketTurns, liveChatEfficiency, efficiencySection, liteScorecard } from '../../lib/scorecards.mjs';
 import {
   authenticateRequest, getKeys, logActivity, supabaseAdmin, geminiChatDetailed
 } from '../../lib/server';
@@ -669,7 +669,7 @@ export default async function handler(req, res) {
     if (!access.external && !canManageAudits(access)) { const sendJson = res.json.bind(res); res.json = (payload) => sendJson(hideJobCreator(payload)); }
     if (access.external) {
       const required = action === 'health' || action === 'bootstrap' ? 'diagnostics:read'
-        : ['create-job','process-next','pause-job','resume-job','cancel-job'].includes(action) ? 'audit:run'
+        : ['create-job','process-next','pause-job','resume-job','cancel-job','refresh-query-timing'].includes(action) ? 'audit:run'
           : action === 'conversation-view' ? 'transcripts:read-redacted' : 'audit:read';
       if (!hasExternalScope(access, required)) return res.status(403).json({ error: `Developer API key lacks the ${required} permission.` });
     }
@@ -782,6 +782,27 @@ export default async function handler(req, res) {
 
     if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed.' });
     const body = req.body || {};
+    if (action === 'refresh-query-timing') {
+      if (!access.external && !canManageAudits(access)) return res.status(403).json({error:'Audit administration required.'});
+      const row = checked(await sb.from('activity_logs').select('id,created_at,metadata').eq('id',String(body.resultId)).eq('event_type','conversation_audit_result').single(),'Result unavailable');
+      const m=row.metadata, sc=m.scorecard;
+      if (sc?.track !== 'live_chat' || m.metrics?.queryWindows || sc.efficiency?.editedByAuditor) return res.json({skipped:true});
+      const keys=await getKeys();
+      const [conv,admins]=await Promise.all([fetchConversation(keys.intercomToken,m.conversationId),fetchIntercomAdmins(keys.intercomToken)]);
+      if (Number(conv.conversation_parts?.total_count)>conv.conversation_parts?.conversation_parts?.length) return res.json({skipped:true,reason:'Incomplete transcript'});
+      const turns=conversationTurns(conv,admins).filter(t=>t.at<=Date.parse(row.created_at)/1000);
+      const timing=deriveMetrics(conv,turns,m.agentId,{supportLevel:'standard'});
+      if (!timing.ahtCycles?.length || !m.metrics?.ahtCycles?.length || timing.ahtCycles.length !== m.metrics.ahtCycles.length || !m.metrics.ahtCycles.every((c,i)=>String(c.replyId)===String(timing.ahtCycles[i].replyId) && String(c.endEventId)===String(timing.ahtCycles[i].endEventId))) return res.json({skipped:true,reason:'Historical events differ'});
+      const metrics={...m.metrics,queryWindows:timing.queryWindows,ahtCycles:m.metrics.ahtCycles.map((c,i)=>({...c,endActor:timing.ahtCycles[i].endActor}))};
+      const aht=liveChatEfficiency(metrics)[2], efficiency=efficiencySection('live_chat',sc.efficiency.metrics.map(v=>v.key==='aht'?aht:v));
+      const clusters=sc.clusters.map(c=>c.key==='efficiency'?{...c,failed:efficiency.status==='breach',earned:efficiency.points.earned}:c);
+      const totalPoints=sc.critical.failed?0:clusters.reduce((sum,c)=>sum+c.earned,0);
+      const total=totalPoints/sc.maxPoints,passed=!sc.critical.failed && total>=sc.passMark;
+      const scorecard={...sc,efficiency,clusters,totalPoints,total,passed,outcome:sc.critical.failed?'critical_fail':passed?'pass':'fail'};
+      const audit={...m.audit,finalScore:Math.round(total*1000)/100,resolutionStatus:sc.critical.failed?'Critical failure':passed?'Pass':'Below pass mark'};
+      checked(await sb.from('activity_logs').update({metadata:{...m,scorecard,scorecardLite:liteScorecard(scorecard),audit,metrics}}).eq('id',row.id).is('metadata->metrics->queryWindows',null).is('metadata->scorecard->edits->'+(sc.edits||[]).length,null).select('id').single(),'Result changed during recalculation');
+      return res.json({updated:true,before:sc.total,after:total,aht:aht.status,art:efficiency.metrics.find(v=>v.key==='art')?.status});
+    }
     const scoreResponse = await handleScoreAction({ action, body, sb, access, permission, identity, recordView, canReview: !access.external && canReviewAuditDisputes(access) });
     if (scoreResponse) return res.json(scoreResponse);
     if (action === 'ticket-probe') {

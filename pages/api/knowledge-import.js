@@ -44,6 +44,7 @@ export default async function handler(req, res) {
     if (!ids.length) return res.status(400).json({ error: 'No articles to import.' });
 
     const keys = await getKeys();
+    if (body.noGemini && keys.embeddingProvider === 'gemini') return res.status(409).json({error:'Reviewed readings saved. This index requires Gemini embeddings for publication.'});
     const results = [];
     let index = 0;
     for (; index < ids.length; index++) {

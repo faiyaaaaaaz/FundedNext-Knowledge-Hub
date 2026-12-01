@@ -1071,9 +1071,13 @@ function timelineKind(turn) {
   if (machineMarker || /assign|attribute|close|snooze|open|sla/i.test(turn?.partType || '')) return 'event';
   return role;
 }
+function isFailedEvaluation(result) {
+  return result.scorecard ? ['fail','critical_fail'].includes(result.scorecard.outcome) : /below pass|fail/i.test(result.audit?.resolutionStatus || '');
+}
 function BatchRunner({ job }) {
-  if (!job?.runnerName && !job?.runnerEmail && !job?.createdBy) return null;
-  return <small className="batch-runner">Run by <strong>{job.runnerName || job.runnerEmail || job.createdBy}</strong>{job.runnerName && job.runnerEmail && job.runnerName !== job.runnerEmail ? ' · '+job.runnerEmail : ''}</small>;
+  const period = job?.filters?.from || job?.filters?.to ? [job.filters.from || 'Any start date',job.filters.to || 'Any end date'].join(' – ') : job?.mode === 'direct' ? 'Selected conversation IDs' : 'Date range unavailable';
+  if (!job) return null;
+  return <small className="batch-runner">Audit period · {period} · Run by <strong>{job.runnerName || job.runnerEmail || job.createdBy}</strong>{job.runnerName && job.runnerEmail && job.runnerName !== job.runnerEmail ? ' · '+job.runnerEmail : ''}</small>;
 }
 
 function elapsedLabel(seconds) {
@@ -2051,6 +2055,7 @@ export default function Audits() {
   const [comparison, setComparison] = useState(null);
   const [selectedHistoryJobs, setSelectedHistoryJobs] = useState([]);
   const [deletingHistory, setDeletingHistory] = useState(false);
+  const [failsFirst,setFailsFirst] = useState(false);
   const [historyFilter, setHistoryFilter] = useState('scorecard');
   const stopRef = useRef(false);
   const processingRef = useRef(false);
@@ -3288,7 +3293,7 @@ export default function Audits() {
                   </section>
                   <section className="results-toolbar">
                     <div>
-                      <h2>Conversation evaluations</h2>
+                      <h2>Conversation evaluations</h2><label><input type="checkbox" checked={failsFirst} onChange={event=>setFailsFirst(event.target.checked)} /> Show failed evaluations first</label>
                       <p>
                         {results.length} saved result{results.length === 1 ? '' : 's'} in this batch.
                       </p>
@@ -3302,7 +3307,7 @@ export default function Audits() {
                     </div>
                   </section>
                   <div className="audit-result-list">
-                    {results.map((result) => (
+                    {(failsFirst ? [...results].sort((a,b)=>Number(isFailedEvaluation(b))-Number(isFailedEvaluation(a))) : results).map((result) => (
                       <ResultCard request={request}
                         key={result.id || `${result.conversationId}-${result.agentId}-${result.status}`}
                         result={result}
