@@ -233,3 +233,13 @@
 .audit-shell .history-identity .batch-fact{padding:5px 8px}
 [data-theme="light"] .audit-shell .batch-fact{background:#f0edff;border-color:#d1c9f5}
 [data-theme="light"] .audit-shell .batch-owner{background:#e9f7f2;border-color:#bbe2d4}
+.scm-timing-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:14px 0}
+.scm-timing-summary>div{padding:11px;border:1px solid var(--audit-line);border-radius:10px;background:var(--audit-panel)}
+.scm-timing-summary small{display:block;color:var(--audit-muted);font-size:10px;letter-spacing:.06em}
+.scm-timing-summary strong{display:block;margin-top:5px;font-size:18px;color:var(--audit-text)}
+.scm-timing-check{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:11px 12px;margin-top:8px;border:1px solid var(--audit-line);border-radius:10px;background:var(--audit-panel)}
+.scm-timing-check>div{display:flex;flex-direction:column;gap:4px}.scm-timing-check>div span{color:var(--audit-muted);font-size:12px}
+.scm-timing-links{display:flex;gap:6px;flex-wrap:wrap}.scm-timing details{margin-top:14px}.scm-timing summary{cursor:pointer;color:var(--audit-text);font-weight:700}
+.audit-shell .audit-fails-toggle{display:inline-flex;align-items:center;gap:9px;margin-top:9px;padding:9px 12px;border:1px solid var(--audit-line);border-radius:10px;background:var(--audit-panel);color:var(--audit-text);font-weight:700;cursor:pointer}
+.audit-shell .audit-fails-toggle input{width:16px;height:16px;margin:0;accent-color:#7768f5}
+@media(max-width:600px){.scm-timing-check{align-items:flex-start;flex-direction:column}.scm-timing-summary{grid-template-columns:1fr}}

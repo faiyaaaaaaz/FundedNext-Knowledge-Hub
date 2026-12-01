@@ -793,7 +793,7 @@ export default async function handler(req, res) {
       if (!access.external && !canManageAudits(access)) return res.status(403).json({error:'Audit administration required.'});
       const row = checked(await sb.from('activity_logs').select('id,created_at,metadata').eq('id',String(body.resultId)).eq('event_type','conversation_audit_result').single(),'Result unavailable');
       const m=row.metadata, sc=m.scorecard;
-      if (sc?.track !== 'live_chat' || m.metrics?.queryWindows || sc.efficiency?.editedByAuditor) return res.json({skipped:true});
+      if (sc?.track !== 'live_chat' || sc.efficiency?.metrics?.find(item=>item.key==='aht')?.rule === 'query-windows-v2' || sc.efficiency?.editedByAuditor) return res.json({skipped:true});
       const keys=await getKeys();
       const [conv,admins]=await Promise.all([fetchConversation(keys.intercomToken,m.conversationId),fetchIntercomAdmins(keys.intercomToken)]);
       if (Number(conv.conversation_parts?.total_count)>conv.conversation_parts?.conversation_parts?.length) return res.json({skipped:true,reason:'Incomplete transcript'});
@@ -807,7 +807,7 @@ export default async function handler(req, res) {
       const total=totalPoints/sc.maxPoints,passed=!sc.critical.failed && total>=sc.passMark;
       const scorecard={...sc,efficiency,clusters,totalPoints,total,passed,outcome:sc.critical.failed?'critical_fail':passed?'pass':'fail'};
       const audit={...m.audit,finalScore:Math.round(total*1000)/100,resolutionStatus:sc.critical.failed?'Critical failure':passed?'Pass':'Below pass mark'};
-      checked(await sb.from('activity_logs').update({metadata:{...m,scorecard,scorecardLite:liteScorecard(scorecard),audit,metrics}}).eq('id',row.id).is('metadata->metrics->queryWindows',null).is('metadata->scorecard->edits->'+(sc.edits||[]).length,null).select('id').single(),'Result changed during recalculation');
+      checked(await sb.from('activity_logs').update({metadata:{...m,scorecard,scorecardLite:liteScorecard(scorecard),audit,metrics}}).eq('id',row.id).is('metadata->scorecard->edits->'+(sc.edits||[]).length,null).select('id').single(),'Result changed during recalculation');
       return res.json({updated:true,before:sc.total,after:total,aht:aht.status,art:efficiency.metrics.find(v=>v.key==='art')?.status});
     }
     const scoreResponse = await handleScoreAction({ action, body, sb, access, permission, identity, recordView, canReview: !access.external && canReviewAuditDisputes(access) });

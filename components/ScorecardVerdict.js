@@ -320,10 +320,13 @@ function HandlingBreakdown({ metric, result, turns, onJump, canJump }) {
 }
 
 function EfficiencyMetric({ metric, result, turns, onJump, canJump }) {
-  if (metric.rule === 'query-windows-v1') return <section className="scm-metric"><header><b>AHT · Average Handling Time</b><Chip tone={metricStatusInfo(metric.status).tone}>{metricStatusInfo(metric.status).label}</Chip></header>
-    <p>Total handling time <b>{secondsText(result.metrics?.ahtTotalSeconds)}</b> · Average <b>{secondsText(metric.value)}</b></p><p>{metric.detail}</p>
-    {(metric.reasons || []).map(r=><p key={r}>{r}</p>)}{metric.checks.map((c,i)=><div key={i}><p><b>{c.seconds == null ? 'Unmeasured' : secondsText(c.seconds)}</b> · {c.outcome} · {c.seconds == null ? 'Timing unavailable' : c.limit == null ? 'Automatic workflow' : c.seconds > c.limit ? 'Over by '+secondsText(c.seconds-c.limit) : 'Within 12 minutes'}</p>
-    {[[c.startId,c.startAt,'View start'],[c.endId,c.endAt,'View '+c.outcome]].filter(([id,at])=>id || at).map(([eventId,at,label])=><JumpButton key={label} target={{type:'anchor',anchor:{eventId,at}}} label={label} onJump={onJump} canJump={canJump}/>)}</div>)}</section>;
+  if (metric.rule === 'query-windows-v2' || metric.rule === 'query-windows-v1') {
+    const checks = metric.checks || [];
+    const flagged = checks.filter(c => c.limit != null && c.seconds != null && c.seconds > c.limit);
+    const other = checks.filter(c => !flagged.includes(c));
+    const card = (c,i) => <div className="scm-timing-check" key={i}><div><strong>{c.outcome}</strong><span>{c.seconds == null ? 'Timing unavailable' : secondsText(c.seconds)} · {c.limit == null ? 'Automatic workflow' : c.seconds == null ? 'Needs review' : c.seconds > c.limit ? 'Over by '+secondsText(c.seconds-c.limit) : 'Within '+secondsText(c.limit)}</span></div><span className="scm-timing-links">{[[c.startId,c.startAt,'View start'],[c.endId,c.endAt,'View event']].filter(([id,at])=>id || at).map(([eventId,at,label])=><JumpButton key={label} target={{type:'anchor',anchor:{eventId,at}}} label={label} onJump={onJump} canJump={canJump}/>)}</span></div>;
+    return <section className="scm-metric scm-timing"><header><b>AHT · Average Handling Time</b><Chip tone={metricStatusInfo(metric.status).tone}>{metricStatusInfo(metric.status).label}</Chip></header><div className="scm-timing-summary"><div><small>TOTAL HANDLING</small><strong>{secondsText(result.metrics?.ahtTotalSeconds)}</strong></div><div><small>AVERAGE PER PERIOD</small><strong>{secondsText(metric.value)}</strong></div><div><small>OVERDUE CHECKS</small><strong>{flagged.length}</strong></div></div><p>{metric.detail}</p>{(metric.reasons || []).map(r=><p key={r}>{r}</p>)}{flagged.length > 0 && <div><b>Overdue</b>{flagged.map(card)}</div>}<details><summary>View all other checks ({other.length})</summary>{other.map(card)}</details></section>;
+  }
   if (metric.key === 'aht' && result?.scorecard?.track === 'live_chat' && result.metrics?.ahtCycles?.length) return <HandlingBreakdown {...{metric,result,turns,onJump,canJump}} />;
   const status = metricStatusInfo(metric.status);
   const target = targetText(metric);

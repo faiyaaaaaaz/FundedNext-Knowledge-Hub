@@ -3298,7 +3298,7 @@ export default function Audits() {
                   </section>
                   <section className="results-toolbar">
                     <div>
-                      <h2>Conversation evaluations</h2><label><input type="checkbox" checked={failsFirst} onChange={event=>setFailsFirst(event.target.checked)} /> Show failed evaluations first</label>
+                      <h2>Conversation evaluations</h2><label className="audit-fails-toggle"><input type="checkbox" checked={failsFirst} onChange={event=>setFailsFirst(event.target.checked)} /><span>Show failed evaluations first</span></label>
                       <p>
                         {results.length} saved result{results.length === 1 ? '' : 's'} in this batch.
                       </p>
