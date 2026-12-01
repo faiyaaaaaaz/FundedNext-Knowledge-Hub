@@ -322,8 +322,8 @@ function HandlingBreakdown({ metric, result, turns, onJump, canJump }) {
 function EfficiencyMetric({ metric, result, turns, onJump, canJump }) {
   if (metric.rule === 'query-windows-v1') return <section className="scm-metric"><header><b>AHT · Average Handling Time</b><Chip tone={metricStatusInfo(metric.status).tone}>{metricStatusInfo(metric.status).label}</Chip></header>
     <p>Total handling time <b>{secondsText(result.metrics?.ahtTotalSeconds)}</b> · Average <b>{secondsText(metric.value)}</b></p><p>{metric.detail}</p>
-    {(metric.reasons || []).map(r=><p key={r}>{r}</p>)}{metric.checks.map((c,i)=><div key={i}><p><b>{secondsText(c.seconds)}</b> · {c.outcome} · {c.limit == null ? 'Automatic workflow' : c.seconds > c.limit ? 'Over by '+secondsText(c.seconds-c.limit) : 'Within 12 minutes'}</p>
-    {[[c.startId,c.startAt,'View start'],[c.endId,c.endAt,'View '+c.outcome]].map(([eventId,at,label])=><JumpButton key={label} target={{type:'anchor',anchor:{eventId,at}}} label={label} onJump={onJump} canJump={canJump}/>)}</div>)}</section>;
+    {(metric.reasons || []).map(r=><p key={r}>{r}</p>)}{metric.checks.map((c,i)=><div key={i}><p><b>{c.seconds == null ? 'Unmeasured' : secondsText(c.seconds)}</b> · {c.outcome} · {c.seconds == null ? 'Timing unavailable' : c.limit == null ? 'Automatic workflow' : c.seconds > c.limit ? 'Over by '+secondsText(c.seconds-c.limit) : 'Within 12 minutes'}</p>
+    {[[c.startId,c.startAt,'View start'],[c.endId,c.endAt,'View '+c.outcome]].filter(([id,at])=>id || at).map(([eventId,at,label])=><JumpButton key={label} target={{type:'anchor',anchor:{eventId,at}}} label={label} onJump={onJump} canJump={canJump}/>)}</div>)}</section>;
   if (metric.key === 'aht' && result?.scorecard?.track === 'live_chat' && result.metrics?.ahtCycles?.length) return <HandlingBreakdown {...{metric,result,turns,onJump,canJump}} />;
   const status = metricStatusInfo(metric.status);
   const target = targetText(metric);
