@@ -3,7 +3,7 @@ import { editDraft, disputeDraft, combineSnippets , persistSnippetDraft } from '
 import { translationBatches, parseTranslations } from '../../lib/transcriptTranslation.mjs';
 import { handleScoreAction, applyVerdictToResult } from '../../lib/scorecardApi';
 import { scoreScorecardTarget, scorecardResultFields, ticketTargetIds } from '../../lib/scorecardAudit';
-import { ticketTurns, liveChatEfficiency, efficiencySection, liteScorecard } from '../../lib/scorecards.mjs';
+import { ticketTurns, liveChatEfficiency, efficiencySection, liteScorecard, attentionSummary } from '../../lib/scorecards.mjs';
 import {
   authenticateRequest, getKeys, logActivity, supabaseAdmin, geminiChatDetailed
 } from '../../lib/server';
@@ -792,7 +792,7 @@ export default async function handler(req, res) {
       const jobIds = (jobs || []).map((row) => String(row.id));
       let recentResults = [];
       if (jobIds.length) {
-        const resultQuery = await sb.from('activity_logs').select('id,jobId:metadata->>jobId,status:metadata->>status,agentId:metadata->>agentId,agentName:metadata->>agentName,agentEmail:metadata->>agentEmail,conversationDate:metadata->>conversationDate,audit:metadata->audit,metrics:metadata->metrics,scorecard:metadata->scorecardLite').eq('event_type', 'conversation_audit_result').in('metadata->>jobId', jobIds).limit(5000);
+        const resultQuery = await sb.from('activity_logs').select('id,jobId:metadata->>jobId,status:metadata->>status,agentId:metadata->>agentId,agentName:metadata->>agentName,agentEmail:metadata->>agentEmail,conversationDate:metadata->>conversationDate,audit:metadata->audit,metrics:metadata->metrics,scorecard:metadata->scorecardLite,effMetrics:metadata->scorecard->efficiency->metrics,flags:metadata->scorecard->flags').eq('event_type', 'conversation_audit_result').in('metadata->>jobId', jobIds).limit(5000);
         if (!resultQuery.error) recentResults = resultQuery.data || [];
       }
       recentResults = recentResults.map((row) => ({ ...row }));
@@ -809,7 +809,7 @@ export default async function handler(req, res) {
         const jobId = String(row.jobId || ''); if (!jobId) continue;
         if (!namesByJob.has(jobId)) namesByJob.set(jobId, new Set());
         if (row.agentName) namesByJob.get(jobId).add(row.agentName);
-        if (row.status === 'completed' && row.scorecard) { if (!scorecardsByJob.has(jobId)) scorecardsByJob.set(jobId, []); scorecardsByJob.get(jobId).push(row.scorecard); }
+        if (row.status === 'completed' && row.scorecard) { if (!scorecardsByJob.has(jobId)) scorecardsByJob.set(jobId, []); scorecardsByJob.get(jobId).push({ ...row.scorecard, efficiency: { metrics: Array.isArray(row.effMetrics) ? row.effMetrics : (row.scorecard.efficiency?.metrics || []) }, flags: Array.isArray(row.flags) ? row.flags : [] }); }
         else if (row.status === 'completed' && row.audit) {
           if (!scoresByJob.has(jobId)) scoresByJob.set(jobId, []);
           scoresByJob.get(jobId).push(row.audit);
@@ -822,7 +822,7 @@ export default async function handler(req, res) {
         const id = String(row.id); const filterNames = permission === 'self' ? [] : (row.metadata?.filters?.agentIds || []).map((agentId) => adminNameById.get(String(agentId))).filter(Boolean);
         const scores = scoresByJob.get(id) || []; const average = (key) => scores.length ? Number((scores.reduce((sum, audit) => sum + Number(audit?.[key] || 0), 0) / scores.length).toFixed(2)) : null;
         const quality = average('quality'); const efficiency = average('efficiency'); const process = average('complexity');
-        const visible = publicJob(row, { agentNames: [...filterNames, ...(namesByJob.get(id) || [])], scoreSummary: scores.length ? { quality, efficiency, process, final: Number(((quality + efficiency + process) / 3).toFixed(2)) } : (scorecardsByJob.get(id)?.length ? (() => { const list = scorecardsByJob.get(id); return { scorecard: true, evaluated: list.length, avgScore: Number((list.reduce((sum, item) => sum + Number(item.total || 0), 0) / list.length * 100).toFixed(1)), passRate: Number((list.filter((item) => item.passed).length / list.length * 100).toFixed(1)), criticalFailures: list.filter((item) => item.critical?.failed).length, final: Number((list.reduce((sum, item) => sum + Number(item.total || 0), 0) / list.length * 10).toFixed(2)) }; })() : null), timingSummary: timingByJob.get(id)?.length ? summarizeTiming(timingByJob.get(id)) : null });
+        const visible = publicJob(row, { agentNames: [...filterNames, ...(namesByJob.get(id) || [])], scoreSummary: scores.length ? { quality, efficiency, process, final: Number(((quality + efficiency + process) / 3).toFixed(2)) } : (scorecardsByJob.get(id)?.length ? (() => { const list = scorecardsByJob.get(id); return { scorecard: true, evaluated: list.length, avgScore: Number((list.reduce((sum, item) => sum + Number(item.total || 0), 0) / list.length * 100).toFixed(1)), passRate: Number((list.filter((item) => item.passed).length / list.length * 100).toFixed(1)), criticalFailures: list.filter((item) => item.critical?.failed).length, manualReview: list.filter((item) => item.manualReview).length, ...attentionSummary(list), final: Number((list.reduce((sum, item) => sum + Number(item.total || 0), 0) / list.length * 10).toFixed(2)) }; })() : null), timingSummary: timingByJob.get(id)?.length ? summarizeTiming(timingByJob.get(id)) : null });
         visible.conversationPeriod = conversationPeriod(recentResults.filter(result => String(result.jobId) === id));
         return permission === 'self' ? { ...visible, total: scores.length, processed: scores.length, completed: scores.length, evaluations: scores.length, skipped: 0, failed: 0, currentConversationId: null, filters: {} } : visible;
       });

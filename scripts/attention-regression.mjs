@@ -1,0 +1,24 @@
+﻿import assert from 'node:assert/strict';
+import { attentionOf, attentionSummary, validateFlags, applyVerification, validateScorecardOutput, assembleScorecard, efficiencySection, liteScorecard, averageReplyMetric } from '../lib/scorecards.mjs';
+const art = averageReplyMetric({ responseTimes: [20, 30, 140, 25] }, 90);
+assert.equal(art.status, 'hit'); assert.equal(art.slow, 1);
+const eff = efficiencySection('live_chat', [{ key: 'frt', status: 'hit', value: 20, target: 30 }, art, { key: 'aht', status: 'hit', value: 1500, target: 720 }]);
+const sc = { efficiency: eff, flags: [{ key: 'flag-1', label: 'Threat of chargeback', reason: 'x'.repeat(40), evidence: [] }] };
+const att = attentionOf(sc);
+assert.deepEqual(att.map((a) => a.key), ['flag-1', 'art', 'aht']);
+assert.equal(att.find((a) => a.key === 'art').type, 'risk');
+assert.equal(attentionOf({ efficiency: efficiencySection('live_chat', [{ key: 'art', status: 'breach', value: 120, target: 90, slow: 3 }]) }).length, 0, 'a breached metric is already penalised, not a risk');
+assert.equal(attentionOf({ efficiency: efficiencySection('live_chat', [{ key: 'aht', status: 'hit', value: 1100, target: 720 }]) }).length, 0, 'AHT under 20 minutes is not a risk');
+const sum = attentionSummary([sc, { efficiency: { metrics: [] } }]);
+assert.equal(sum.flagged, 1); assert.equal(sum.risky, 1); assert.equal(sum.artRisks, 1); assert.equal(sum.ahtRisks, 1); assert.equal(sum.aht, 1500);
+const refs = new Map([[1, { at: 1, speaker: 'client', text: 'I will dispute this with my bank and post it on social media' }]]);
+assert.equal(validateFlags([{ title: 'Chargeback threat', reason: 'The customer threatens a chargeback and public posts; a manager should check follow up.', refs: [1], quotes: ['dispute this with my bank'] }], refs).length, 1);
+assert.equal(validateFlags([{ title: 'Invented', reason: 'The customer said something that never appears in the transcript at all.', refs: [1], quotes: ['words never written anywhere'] }], refs).length, 0, 'a flag needs a real quote');
+const validated = { findings: [{ cluster: 'incorrect_information', clusterName: 'Incorrect Information / Resolution', rootCause: 'incorrect_information', rootCauseLabel: 'Incorrect Information', critical: true, what: 'Wrong withdrawal rule', recommendation: 'r', evidence: [{ ref: 1, quote: 'q' }], sources: [] }], rejected: [], manual: [], flags: [], summary: { headline: 'h', strengths: [], coaching: [] }, confidence: 80, manualReviewReasons: [] };
+const out = applyVerification(validated, [{ finding: 1, verdict: 'corrected', reason: 'The agent corrected it two messages later.' }]);
+assert.equal(out.findings.length, 0); assert.equal(out.flags.length, 1); assert.match(out.flags[0].label, /corrected/i);
+const card = assembleScorecard({ track: 'live_chat', validated: out, efficiency: eff });
+assert.equal(card.critical.failed, false, 'a corrected statement never zeroes the score'); assert.equal(card.flags.length, 1);
+assert.ok(liteScorecard(card).attention.some((a) => a.type === 'flag'));
+console.log('attention: flags and risks passed');
+
