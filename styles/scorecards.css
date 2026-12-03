@@ -263,3 +263,36 @@
 .scv-insights li { padding: 0; }
 .scv-insights button { width: 100%; padding: 12px 16px; display: flex; align-items: center; gap: 16px; justify-content: space-between; }
 .scv-insights button:hover, .scv-card-action:hover::after { background: var(--accent-subtle); }
+
+/* ---- charts and insight layout (Dec 2026) ---- */
+.scv-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.scv-chart-card { padding: 20px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, var(--surface), var(--surface-2, var(--surface))); box-shadow: 0 1px 0 rgba(255,255,255,.03) inset, 0 8px 24px rgba(0,0,0,.12); display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.scv-chart-card.wide { grid-column: 1 / -1; }
+.scv-chart-card header h4 { margin: 0; font-size: 15px; font-weight: 700; }
+.scv-chart-card header p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+.scv-donut { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 18px; }
+.scv-donut svg circle { transition: stroke-dasharray .5s ease; }
+.scv-donut-value { fill: var(--ink); font-size: 30px; font-weight: 800; }
+.scv-donut-label { fill: var(--muted); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
+.scv-donut-legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; min-width: 170px; flex: 1; }
+.scv-donut-legend li { display: grid; grid-template-columns: 12px 1fr auto auto; align-items: center; gap: 8px; font-size: 13px; }
+.scv-donut-legend i { width: 12px; height: 12px; border-radius: 4px; }
+.scv-donut-legend small { color: var(--muted); min-width: 44px; text-align: right; font-variant-numeric: tabular-nums; }
+.scv-bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.scv-bars-row { display: grid; grid-template-columns: minmax(90px, 34%) 1fr auto; align-items: center; gap: 12px; width: 100%; padding: 6px 8px; border: 0; border-radius: 10px; background: transparent; color: inherit; font: inherit; text-align: left; }
+button.scv-bars-row { cursor: pointer; transition: background .15s; }
+button.scv-bars-row:hover { background: var(--sunken); }
+.scv-bars-label { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scv-bars-track { position: relative; height: 12px; border-radius: 999px; background: var(--sunken); overflow: hidden; }
+.scv-bars-fill { position: absolute; inset: 0 auto 0 0; border-radius: 999px; transition: width .6s cubic-bezier(.2,.8,.2,1); }
+.scv-bars-guide { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--ink); opacity: .28; z-index: 1; }
+.scv-bars-value { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+.scv-bars-value small { display: block; color: var(--muted); font-size: 11px; font-weight: 500; }
+.scv-columns { width: 100%; height: auto; max-height: 220px; }
+.scv-axis-line { stroke: var(--line-strong); stroke-width: 1; }
+.scv-col-value { fill: var(--ink); font-size: 11px; font-weight: 700; }
+.scv-col-label { fill: var(--muted); font-size: 11px; }
+.scv-kpi strong { font-size: 30px; letter-spacing: -.02em; }
+.scv-lookup { border-radius: 16px; }
+@media (max-width: 640px) { .scv-bars-row { grid-template-columns: 1fr auto; } .scv-bars-track { grid-column: 1 / -1; order: 3; } }
+@media (prefers-reduced-motion: reduce) { .scv-bars-fill, .scv-donut svg circle { transition: none; } }

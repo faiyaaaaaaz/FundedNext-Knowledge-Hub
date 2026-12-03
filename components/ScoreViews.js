@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { BarList, ChartCard, ColumnChart, Donut, TONE_COLOR } from './ScoreCharts';
 import {
   breachTone, buildInsights, clusterRows, dhakaDate, dhakaToday, efficiencyName, formatDuration, formatNumber, formatPercent,
   healthTone, intercomHref, kpiTiles, metricLabel, nextSort, outcomeInfo, sortAgents, targetText, toneWord, topCauses, trendGeometry, trendSummary,
@@ -292,6 +293,82 @@ function TrendChart({ trend, open }) {
   );
 }
 
+function MetricCharts({ overview, clusters, legacy, track, open }) {
+  const evaluated = Number(overview.evaluated) || 0;
+  const critical = legacy ? 0 : Math.round((Number(overview.criticalRate) || 0) / 100 * evaluated);
+  const passed = legacy ? 0 : Math.round((Number(overview.passRate) || 0) / 100 * evaluated);
+  const belowMark = Math.max(0, evaluated - passed - critical);
+  const causes = useMemo(() => clusters.flatMap((cluster) => (cluster.rootCauses || []).filter((cause) => cause.count > 0).map((cause) => ({ key: `${cluster.key}:${cause.key}`, label: cause.label, group: cluster.displayName, count: cause.count, cluster }))).sort((a, b) => b.count - a.count).slice(0, 8), [clusters]);
+  const efficiency = (overview.efficiency || []).filter((item) => item.measured > 0);
+  return (
+    <section className="scv-charts" aria-label="Charts">
+      {!legacy && (
+        <ChartCard title="Outcome mix" subtitle="Every evaluated conversation, by result">
+          <Donut ariaLabel="Outcome mix" centerValue={evaluated} centerLabel="evaluated" segments={[
+            { key: 'pass', label: 'Passed', value: passed, color: TONE_COLOR.good },
+            { key: 'fail', label: 'Below pass mark', value: belowMark, color: TONE_COLOR.warn },
+            { key: 'critical', label: 'Critical failure', value: critical, color: TONE_COLOR.bad },
+          ]} />
+        </ChartCard>
+      )}
+      <ChartCard title="Points kept by metric" subtitle="Lines mark the 75% and 90% health levels">
+        <BarList guides={[75, 90]} rows={clusters.filter((cluster) => cluster.evaluated > 0).map((cluster) => ({ key: cluster.key, label: cluster.displayName, value: cluster.keptPercent, tone: cluster.tone, detail: `${cluster.max} pts`, onClick: () => open(cluster.displayName, cluster.key) }))} />
+      </ChartCard>
+      {!legacy && (
+        <ChartCard title="Most common root causes" subtitle="Across all scored metrics">
+          <BarList max="auto" suffix="" emptyText="No root causes were marked." rows={causes.map((cause) => ({ key: cause.key, label: cause.label, value: cause.count, tone: 'accent', detail: cause.group, onClick: () => open(cause.group, cause.cluster.key, true) }))} />
+        </ChartCard>
+      )}
+      {!legacy && efficiency.length > 0 && (
+        <ChartCard title="Response-time breach rate" subtitle="Share of measured conversations over target (lower is better)">
+          <ColumnChart max={100} suffix="%" ariaLabel="Breach rate by efficiency metric" rows={efficiency.map((item) => ({ key: item.key, label: efficiencyName(item.key, track, item.label).short, value: item.breachRate, tone: breachTone(item.breachRate) }))} />
+        </ChartCard>
+      )}
+    </section>
+  );
+}
+
+function AgentCharts({ agents, onOpen, group, legacy }) {
+  const scored = agents.filter((agent) => Number.isFinite(Number(agent.avgScore)));
+  const buckets = [
+    { key: 'b0', label: '<70', test: (v) => v < 70, tone: 'bad' },
+    { key: 'b1', label: '70–75', test: (v) => v >= 70 && v < 75, tone: 'bad' },
+    { key: 'b2', label: '75–80', test: (v) => v >= 75 && v < 80, tone: 'warn' },
+    { key: 'b3', label: '80–85', test: (v) => v >= 80 && v < 85, tone: 'warn' },
+    { key: 'b4', label: '85–90', test: (v) => v >= 85 && v < 90, tone: 'warn' },
+    { key: 'b5', label: '90+', test: (v) => v >= 90, tone: 'good' },
+  ];
+  const health = { good: 0, warn: 0, bad: 0 };
+  for (const agent of scored) health[healthTone(agent.avgScore)] += 1;
+  const evaluatedTotal = agents.reduce((sum, agent) => sum + (Number(agent.evaluated) || 0), 0);
+  const failures = agents
+    .map((agent) => ({ agent, failed: (agent.critical || []).reduce((sum, item) => sum + (Number(item.failed) || 0), 0) }))
+    .filter((item) => item.failed > 0).sort((a, b) => b.failed - a.failed).slice(0, 8);
+  const openAgent = (agent) => onOpen({ track: group.track, trackLabel: group.trackLabel, agentId: agent.agentId, agentName: agent.agentName, metric: 'total', failedOnly: false, label: 'Total score' });
+  return (
+    <section className="scv-charts" aria-label="Charts">
+      <ChartCard title="Agent health" subtitle={`${scored.length} agents, by average score`}>
+        <Donut ariaLabel="Agents by health" centerValue={scored.length} centerLabel="agents" segments={[
+          { key: 'good', label: 'Healthy (90%+)', value: health.good, color: TONE_COLOR.good },
+          { key: 'warn', label: 'Watch (75–90%)', value: health.warn, color: TONE_COLOR.warn },
+          { key: 'bad', label: 'At risk (<75%)', value: health.bad, color: TONE_COLOR.bad },
+        ]} />
+      </ChartCard>
+      <ChartCard title="Score distribution" subtitle="How many agents fall in each score band">
+        <ColumnChart ariaLabel="Agents per score band" rows={buckets.map((bucket) => ({ key: bucket.key, label: bucket.label, value: scored.filter((agent) => bucket.test(Number(agent.avgScore))).length, tone: bucket.tone }))} />
+      </ChartCard>
+      <ChartCard wide title="Average score by agent" subtitle={`Weakest first · ${formatNumber(evaluatedTotal)} conversations evaluated · lines mark 75% and 90%`}>
+        <BarList guides={[75, 90]} rows={[...scored].sort((a, b) => a.avgScore - b.avgScore).slice(0, 15).map((agent) => ({ key: agent.agentId, label: agent.agentName, value: agent.avgScore, tone: healthTone(agent.avgScore), detail: `${agent.evaluated} evaluated`, onClick: () => openAgent(agent) }))} />
+      </ChartCard>
+      {!legacy && (
+        <ChartCard title="Critical failures by agent" subtitle="Conversations that scored zero">
+          <BarList max="auto" suffix="" emptyText="No critical failures in this period." rows={failures.map(({ agent, failed }) => ({ key: agent.agentId, label: agent.agentName, value: failed, tone: 'bad', onClick: () => onOpen({ track: group.track, trackLabel: group.trackLabel, agentId: agent.agentId, agentName: agent.agentName, metric: 'total', failedOnly: true, label: 'Critical failures' }) }))} />
+        </ChartCard>
+      )}
+    </section>
+  );
+}
+
 function MetricTrack({ track, source, open }) {
   const overview = track.overview || {};
   const previous = track.previous || null;
@@ -309,6 +386,7 @@ function MetricTrack({ track, source, open }) {
       ) : (
         <>
           <Kpis open={open} overview={overview} previous={previous} />
+          <MetricCharts overview={overview} clusters={clusters} legacy={legacy} track={track.track} open={open} />
           <section className="scv-section" aria-labelledby={`scv-health-${track.track}`}>
             <h3 id={`scv-health-${track.track}`}>Health by metric</h3>
             <div className="scv-health-grid">{clusters.map((cluster) => <HealthCard open={open} key={cluster.key} cluster={cluster} legacy={legacy} />)}</div>
@@ -608,6 +686,7 @@ export function AgentScoresView({ level = 'L1', request, onOpenResult, DateFilte
                   <h2>{filters.source === 'legacy' ? 'Old Metrics Evaluations' : group?.trackLabel || 'Agent scores'}</h2>
                   <p className="scv-muted">Select a score to see the conversations behind it. Weakest agents are listed first.</p>
                 </div>
+                {group && group.agents.length > 0 && <AgentCharts agents={group.agents} onOpen={setDrawer} group={group} legacy={filters.source === 'legacy'} />}
                 {group && group.agents.length ? <AgentsTable key={`${group.track}-${filters.source}`} group={group} source={filters.source} onOpen={setDrawer} /> : <p className="scv-empty">No agents were evaluated in this period.</p>}
                 {idle.length > 0 && (
                   <details className="scv-idle">

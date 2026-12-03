@@ -599,6 +599,15 @@ function ThresholdGroup({ title, value, onChange, note }) {
   );
 }
 
+const SETTINGS_SECTIONS = [
+  ['settings-agents', 'Agents & levels', '◉', 'Intercom agents and support level'],
+  ['settings-access', 'Authorized auditors', '⚿', 'Who can run and review audits'],
+  ['settings-self', 'My Audits access', '☺', 'Agents who can see their own results'],
+  ['settings-models', 'Model chain', '⇄', 'Gemini failover order'],
+  ['settings-keys', 'Developer keys', '⌗', 'Temporary testing keys'],
+  ['settings-thresholds', 'Efficiency targets', '◔', 'FRT, ART and AHT thresholds'],
+];
+
 function AuditSnippetEditor({ snippet, busy, onSave, onDelete, onVerify }) {
   const [draft, setDraft] = useState({
     title: snippet.title || '',
@@ -1660,11 +1669,18 @@ function ConversationReviewModal({ state, onClose, onSubmitDispute, onReviewDisp
   const [previewImage, setPreviewImage] = useState(null);
   const [showDispute, setShowDispute] = useState(false);
   const [reason, setReason] = useState('');
+  const [metricKey, setMetricKey] = useState('');
   const [decisionNote, setDecisionNote] = useState('');
   const [correction, setCorrection] = useState('');
   const [saving, setSaving] = useState(false);
   if (!state) return null;
   const result = state.result || {};
+  const disputeMetrics = [
+    ...((result.scorecard?.critical?.items || []).map((item) => ({ ...item, critical: true }))),
+    ...((result.scorecard?.clusters || []).map((item) => ({ ...item, critical: false }))),
+  ];
+  const needsMetric = disputeMetrics.length > 0;
+  const verdictWord = (value) => (value === 'failed' ? 'Failed' : 'Met');
   const audit = result.audit || {};
   const turns = state.conversation?.turns || [];
   const deductions = displayDeductions(audit);
@@ -1675,9 +1691,10 @@ function ConversationReviewModal({ state, onClose, onSubmitDispute, onReviewDisp
   async function submit() {
     setSaving(true);
     try {
-      await onSubmitDispute(result, reason);
+      await onSubmitDispute(result, reason, metricKey);
       setShowDispute(false);
       setReason('');
+      setMetricKey('');
     } finally {
       setSaving(false);
     }
@@ -1849,7 +1866,21 @@ function ConversationReviewModal({ state, onClose, onSubmitDispute, onReviewDisp
                 </div>
                 {result.dispute ? (
                   <>
+                    {result.dispute.metricName && (
+                      <p className="audit-dispute-metric">
+                        <b>Disputed metric:</b> {result.dispute.metricName}
+                        <span>
+                          {verdictWord(result.dispute.currentVerdict)} → {verdictWord(result.dispute.proposedVerdict)}
+                          {result.dispute.status === 'pending' ? ' (requested)' : result.dispute.status === 'approved' ? ' (applied)' : ' (not changed)'}
+                        </span>
+                      </p>
+                    )}
                     <p>{result.dispute.reason}</p>
+                    {result.dispute.scoreChange?.from != null && (
+                      <small>
+                        <b>Score:</b> {result.dispute.scoreChange.from} → {result.dispute.scoreChange.to} points after the change.
+                      </small>
+                    )}
                     {result.dispute.reviewerNote && (
                       <small>
                         <b>Decision note:</b> {result.dispute.reviewerNote}
@@ -1862,6 +1893,12 @@ function ConversationReviewModal({ state, onClose, onSubmitDispute, onReviewDisp
                     )}
                     {canReview && result.dispute.status === 'pending' && (
                       <div className="audit-dispute-review">
+                        {result.dispute.metricName && (
+                          <p className="audit-dispute-apply">
+                            Approving will change <b>{result.dispute.metricName}</b> from {verdictWord(result.dispute.currentVerdict)} to{' '}
+                            {verdictWord(result.dispute.proposedVerdict)} and recalculate the score.
+                          </p>
+                        )}
                         <textarea
                           value={decisionNote}
                           onChange={(event) => setDecisionNote(event.target.value)}
@@ -1885,6 +1922,19 @@ function ConversationReviewModal({ state, onClose, onSubmitDispute, onReviewDisp
                   </>
                 ) : showDispute ? (
                   <div className="audit-dispute-form">
+                    {needsMetric && (
+                      <label className="audit-dispute-metric-pick">
+                        Which metric do you dispute?
+                        <select value={metricKey} onChange={(event) => setMetricKey(event.target.value)}>
+                          <option value="">Choose a metric…</option>
+                          {disputeMetrics.map((item) => (
+                            <option key={item.key} value={item.key}>
+                              {item.critical ? 'Critical · ' : ''}{item.name} — currently {item.failed ? 'Failed' : 'Met'}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
                     <textarea
                       value={reason}
                       onChange={(event) => setReason(event.target.value)}
@@ -1892,7 +1942,7 @@ function ConversationReviewModal({ state, onClose, onSubmitDispute, onReviewDisp
                     />
                     <div>
                       <button onClick={() => setShowDispute(false)}>Cancel</button>
-                      <button className="approve" disabled={saving || reason.trim().length < 10} onClick={submit}>
+                      <button className="approve" disabled={saving || reason.trim().length < 10 || (needsMetric && !metricKey)} onClick={submit}>
                         Submit dispute
                       </button>
                     </div>
@@ -2026,7 +2076,37 @@ export default function Audits() {
   const [accessDenied, setAccessDenied] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [view, setView] = useState('control');
+  const [view, setViewState] = useState('control');
+  // The open section lives in the address bar (?view=…) so it survives a reload and can be opened in its own tab.
+  function setView(next) {
+    setViewState(next);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('view', next);
+      window.history.pushState({}, '', url);
+    } catch { /* navigation state is a convenience only */ }
+  }
+  function viewHref(key) {
+    const url = new URL(window.location.href);
+    url.searchParams.set('view', key);
+    return url.toString();
+  }
+  // Plain click switches section in place; Ctrl/Cmd/middle click opens it in a new tab.
+  function openView(event, key) {
+    if (event.ctrlKey || event.metaKey || event.button === 1) {
+      event.preventDefault();
+      window.open(viewHref(key), '_blank', 'noopener');
+      return;
+    }
+    if (event.type === 'auxclick') return;
+    setView(key);
+  }
+  const navProps = (key) => ({
+    onClick: (event) => openView(event, key),
+    onAuxClick: (event) => { if (event.button === 1) openView(event, key); },
+    onMouseDown: (event) => { if (event.button === 1) event.preventDefault(); },
+    title: 'Ctrl+click to open in a new tab',
+  });
   const [conversationIds, setConversationIds] = useState('');
   const [selectedAgents, setSelectedAgents] = useState([]);
   const [agentSearch, setAgentSearch] = useState('');
@@ -2107,8 +2187,14 @@ export default function Audits() {
       return;
     }
     bootstrap(token, true);
+    const onPop = () => {
+      const wanted = new URLSearchParams(window.location.search).get('view');
+      if (wanted && /^[a-z0-9-]{3,40}$/.test(wanted)) setViewState(wanted);
+    };
+    window.addEventListener('popstate', onPop);
     return () => {
       stopRef.current = true;
+      window.removeEventListener('popstate', onPop);
     };
   }, []);
 
@@ -2175,7 +2261,9 @@ export default function Audits() {
       setAccessDraft((result.access?.config?.emails || []).join('\n'));
       setSelfAccessDraft((result.access?.selfConfig?.emails || []).join('\n'));
       setModelsDraft((result.models || []).join('\n'));
-      if (result.access?.permission === 'self' || new URLSearchParams(window.location.search).get('view') === 'history') setView('history');
+      const wanted = new URLSearchParams(window.location.search).get('view') || '';
+      if (/^[a-z0-9-]{3,40}$/.test(wanted) && wanted !== 'undefined') setViewState(wanted);
+      else if (result.access?.permission === 'self') setViewState('history');
       const active = (result.jobs || []).find((job) => ['queued', 'running', 'paused'].includes(job.status));
       if (active && result.access?.canRun) await loadJob(active.id, token);
       if (result.access?.canRun) checkHealth(token);
@@ -2503,6 +2591,39 @@ export default function Audits() {
     }
   }
 
+  async function repairDisputes() {
+    setSavingAdmin('repair-disputes');
+    setError('');
+    try {
+      const report = await request('repair-disputes');
+      await bootstrap(session, false, { historyOnly: false });
+      setView('disputes');
+      setNotice(`Checked ${report.checked} approved disputes: ${report.linked} linked to their score edit, ${report.snippetsRetired} duplicate snippets retired${report.unlinked.length ? `, ${report.unlinked.length} need a manual look (${report.unlinked.map((item) => `#${item.disputeId} ${item.reason}`).join('; ')})` : ''}.`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSavingAdmin('');
+    }
+  }
+
+  // Removes revoked/expired keys only; active keys must be revoked first. id === null deletes them all.
+  async function deleteDeveloperKeys(id) {
+    const all = id == null;
+    const message = all ? 'Permanently delete every revoked and expired developer key?' : 'Permanently delete this developer key record?';
+    if (!window.confirm(message)) return;
+    setSavingAdmin(all ? 'delete-key-all' : `delete-key-${id}`);
+    setError('');
+    try {
+      const result = await request('delete-external-key', all ? { allInactive: true } : { id });
+      setData((current) => ({ ...current, developerKeys: result.keys }));
+      setNotice(`${result.removed} developer key${result.removed === 1 ? '' : 's'} deleted.`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSavingAdmin('');
+    }
+  }
+
   async function download(format, detailed = false) {
     if (!currentJob) return;
     setNotice('Preparing your download…');
@@ -2554,11 +2675,12 @@ export default function Audits() {
     );
   }
 
-  async function submitAuditDispute(result, reason) {
+  async function submitAuditDispute(result, reason, metricKey) {
     setError('');
     try {
-      const response = await request('submit-dispute', { resultId: result.id, reason });
+      const response = await request('submit-dispute', { resultId: result.id, reason, metricKey });
       mergeDispute(result.id, response.dispute);
+      setData((current) => ({ ...current, myDisputes: [response.dispute, ...(current?.myDisputes || [])] }));
       setNotice('Audit dispute submitted for review.');
     } catch (err) {
       setError(err.message);
@@ -2576,11 +2698,23 @@ export default function Audits() {
         auditDisputes: (current.auditDisputes || []).map((item) =>
           String(item.id) === String(response.dispute.id) ? { ...item, ...response.dispute } : item,
         ),
-        auditSnippets: response.snippet ? [response.snippet, ...(current.auditSnippets || [])] : current.auditSnippets,
+        auditSnippets: response.snippet ? [response.snippet, ...(current.auditSnippets || []).filter((item) => String(item.id) !== String(response.snippet.id))] : current.auditSnippets,
+        myDisputes: (current.myDisputes || []).map((item) => (String(item.id) === String(response.dispute.id) ? { ...item, ...response.dispute } : item)),
       }));
+      if (decision === 'approved' && response.dispute.metricKey) {
+        try {
+          const fresh = await request('score-result', { resultId: result.id });
+          if (fresh.result) {
+            setResults((current) => current.map((item) => (String(item.id) === String(result.id) ? { ...item, ...fresh.result, dispute: response.dispute } : item)));
+            setComparison((current) => (current?.result && String(current.result.id) === String(result.id) ? { ...current, result: { ...current.result, ...fresh.result, dispute: response.dispute } } : current));
+          }
+        } catch { /* the saved score is already correct; a reload shows it */ }
+      }
       setNotice(
         decision === 'approved'
-          ? `Dispute approved after checking current FAQ and Notice evidence. ${(response.snippet?.evidence || []).length} references were saved with the audit snippet.`
+          ? response.dispute.metricName
+            ? `Dispute approved. ${response.dispute.metricName} is now ${response.dispute.proposedVerdict === 'failed' ? 'Failed' : 'Met'} and the score was recalculated. The audit snippet is ready to verify.`
+            : `Dispute approved. The audit snippet is ready to verify.`
           : 'Dispute rejected and the agent can now see the decision.',
       );
     } catch (err) {
@@ -2672,11 +2806,21 @@ export default function Audits() {
     setError('');
     try {
       const { snippet: saved } = await request('update-audit-snippet', { id: snippet.id, ...updates });
-      setData(current => ({
+      const place = (next) => setData(current => ({
         ...current,
-        auditSnippets: current.auditSnippets.map(item => String(item.id) === String(snippet.id) ? { ...saved, id: item.id } : item),
+        auditSnippets: current.auditSnippets.map(item => String(item.id) === String(snippet.id) ? { ...next, id: item.id } : item),
       }));
-      setNotice('Audit snippet saved.');
+      place(saved);
+      // A rule only becomes active once it has been checked against FAQs and Notices,
+      // so saving an unverified rule verifies it instead of silently leaving it off.
+      if (saved.verification && saved.verification !== 'verified') {
+        setNotice('Saved. Verifying against FAQs and Notices…');
+        const { snippet: verified } = await request('verify-audit-snippet', { id: snippet.id });
+        place(verified);
+        setNotice(verified.active ? 'Saved and verified. The rule is active for future audits.' : `Saved, but not activated: ${verified.verificationNote || 'the FAQs and Notices do not support this rule yet.'}`);
+      } else {
+        setNotice(saved.active ? 'Saved. The rule is active.' : 'Saved. The rule is inactive.');
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -2695,8 +2839,8 @@ export default function Audits() {
     setError('');
     try {
       await request('delete-audit-snippet', { id: snippet.id });
-      await bootstrap();
-      setView('snippets');
+      // Update in place: no full reload, so the page stays where it is.
+      setData((current) => ({ ...current, auditSnippets: (current.auditSnippets || []).filter((item) => String(item.id) !== String(snippet.id)) }));
       setNotice('Audit snippet deleted.');
     } catch (err) {
       setError(err.message);
@@ -2729,6 +2873,7 @@ export default function Audits() {
       </main>
     );
 
+  const settingsPage = view === 'settings' ? 'settings-agents' : view;
   const historyJobs = (data?.jobs || []).filter((job) => historyJobMatches(job, historyFilter));
   const progress = currentJob?.total ? Math.round((currentJob.processed / currentJob.total) * 100) : 0;
   const avg = (key) =>
@@ -2764,22 +2909,29 @@ export default function Audits() {
           </div>
           <nav>
             {data?.access?.canRun && (
-              <button className={view === 'control' ? 'active' : ''} onClick={() => setView('control')}>
+              <button className={view === 'control' ? 'active' : ''} {...navProps('control')}>
                 <i>⌁</i>
                 <span>Audit control</span>
               </button>
             )}
-            <button className={view === 'results' ? 'active' : ''} onClick={() => setView('results')}>
+            <button className={view === 'results' ? 'active' : ''} {...navProps('results')}>
               <i>▤</i>
               <span>Results</span>
               {results.length > 0 && <em>{results.length}</em>}
             </button>
-            <button className={view === 'history' ? 'active' : ''} onClick={() => setView('history')}>
+            <button className={view === 'history' ? 'active' : ''} {...navProps('history')}>
               <i>◷</i>
               <span>Audit history</span>
             </button>
+            <button className={view === 'my-disputes' ? 'active' : ''} {...navProps('my-disputes')}>
+              <i>✉</i>
+              <span>My disputes</span>
+              {(data?.myDisputes || []).some((item) => item.status === 'pending') && (
+                <em>{data.myDisputes.filter((item) => item.status === 'pending').length}</em>
+              )}
+            </button>
             {data?.access?.canReviewDisputes && (
-              <button className={view === 'disputes' ? 'active' : ''} onClick={() => setView('disputes')}>
+              <button className={view === 'disputes' ? 'active' : ''} {...navProps('disputes')}>
                 <i>⚑</i>
                 <span>Disputes</span>
                 {data.auditDisputes?.filter((item) => item.status === 'pending').length > 0 && (
@@ -2788,18 +2940,12 @@ export default function Audits() {
               </button>
             )}
             {data?.access?.canReviewDisputes && (
-              <button className={view === 'snippets' ? 'active' : ''} onClick={() => setView('snippets')}>
+              <button className={view === 'snippets' ? 'active' : ''} {...navProps('snippets')}>
                 <i>⌘</i>
                 <span>Audit snippets</span>
                 {data.auditSnippets?.filter((item) => item.active !== false).length > 0 && (
                   <em>{data.auditSnippets.filter((item) => item.active !== false).length}</em>
                 )}
-              </button>
-            )}
-            {data?.access?.canManage && (
-              <button className={view === 'settings' ? 'active' : ''} onClick={() => setView('settings')}>
-                <i>⚙</i>
-                <span>Audit settings</span>
               </button>
             )}
             {[...(data?.access?.canRun ? [['Metric Scores', 'metrics', 'M']] : []), ['Agent Scores', 'agents', 'A']].map(([groupTitle, prefix, initial]) => (
@@ -2808,7 +2954,7 @@ export default function Audits() {
                 {['L1', 'L2'].map((lvl) => {
                   const key = `${prefix}-${lvl.toLowerCase()}`;
                   return (
-                    <button key={key} className={`scv-nav-sub ${view === key ? 'active' : ''}`} title={`${groupTitle}, ${lvl} Agents`} aria-label={`${groupTitle}, ${lvl} Agents`} aria-current={view === key ? 'page' : undefined} onClick={() => setView(key)}>
+                    <button key={key} className={`scv-nav-sub ${view === key ? 'active' : ''}`} aria-label={`${groupTitle}, ${lvl} Agents`} aria-current={view === key ? 'page' : undefined} {...navProps(key)}>
                       <i aria-hidden="true">{initial}{lvl.slice(1)}</i>
                       <span>{lvl} Agents</span>
                     </button>
@@ -2816,6 +2962,17 @@ export default function Audits() {
                 })}
               </div>
             ))}
+            {data?.access?.canManage && (
+              <div className="scv-nav-group" role="group" aria-label="Audit settings">
+                <span className="scv-nav-title">Audit settings</span>
+                {SETTINGS_SECTIONS.map(([key, label, icon]) => (
+                  <button key={key} className={`scv-nav-sub ${settingsPage === key ? 'active' : ''}`} aria-current={settingsPage === key ? 'page' : undefined} {...navProps(key)}>
+                    <i aria-hidden="true">{icon}</i>
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </nav>
           <div className="sidebar-health">
             <StatusOrb state={health?.state || 'checking'} />
@@ -2858,6 +3015,8 @@ export default function Audits() {
                       ? data?.access?.permission === 'self'
                         ? 'My Audits'
                         : 'Audit history'
+                      : view === 'my-disputes'
+                        ? 'My disputes'
                       : view === 'disputes'
                         ? 'Audit disputes'
                         : view === 'snippets'
@@ -2866,7 +3025,7 @@ export default function Audits() {
                             ? `Metric Scores, ${view.slice(-2).toUpperCase()} Agents`
                             : view.startsWith('agents-')
                               ? `Agent Scores, ${view.slice(-2).toUpperCase()} Agents`
-                              : 'Audit settings'}
+                              : SETTINGS_SECTIONS.find(([key]) => key === settingsPage)?.[1] || 'Audit settings'}
               </h1>
             </div>
             <div className="audit-top-actions">
@@ -3518,6 +3677,67 @@ export default function Audits() {
             </div>
           )}
 
+          {view === 'my-disputes' && (
+            <div className="audit-admin-page">
+              <section className="audit-card">
+                <div className="card-heading">
+                  <div>
+                    <span>Your disputes</span>
+                    <h2>Disputes and decisions</h2>
+                    <p>Every dispute you raised or that concerns your audits, with the metric challenged, the decision, and any score change.</p>
+                  </div>
+                  <button onClick={() => bootstrap()}>Refresh</button>
+                </div>
+                <div className="audit-admin-summary">
+                  {['pending', 'approved', 'rejected'].map((status) => (
+                    <div key={status}>
+                      <b>{(data?.myDisputes || []).filter((item) => item.status === status).length}</b>
+                      <span>{status === 'pending' ? 'Waiting for review' : status === 'approved' ? 'Approved' : 'Rejected'}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="audit-dispute-queue">
+                  {(data?.myDisputes || []).map((item) => (
+                    <article key={item.id}>
+                      <div>
+                        <span className={`audit-dispute-status ${item.status}`}>
+                          {item.status === 'pending' ? 'Waiting for review' : item.status === 'approved' ? 'Approved' : 'Rejected'}
+                        </span>
+                        <h3>
+                          {item.metricName ? `${item.metricName} · ` : ''}Conversation {item.conversationId}
+                        </h3>
+                        <small>Raised {formatDate(item.createdAt)}{item.reviewedAt ? ` · Decided ${formatDate(item.reviewedAt)}${item.reviewedBy ? ` by ${item.reviewedBy}` : ''}` : ''}</small>
+                        {item.metricName && (
+                          <p className="audit-dispute-metric">
+                            <b>{item.metricName}</b>
+                            <span>
+                              {item.currentVerdict === 'failed' ? 'Failed' : 'Met'} → {item.proposedVerdict === 'failed' ? 'Failed' : 'Met'}
+                              {item.status === 'approved' ? ' (applied)' : item.status === 'pending' ? ' (requested)' : ' (not changed)'}
+                            </span>
+                          </p>
+                        )}
+                        <p>{item.reason}</p>
+                        {item.scoreChange?.from != null && (
+                          <small><b>Score:</b> {item.scoreChange.from} → {item.scoreChange.to} points</small>
+                        )}
+                        {item.reviewerNote && (
+                          <small><b>Reviewer note:</b> {item.reviewerNote}</small>
+                        )}
+                      </div>
+                      {item.jobId && <button onClick={() => openAuditDispute(item)}>Open result →</button>}
+                    </article>
+                  ))}
+                  {!(data?.myDisputes || []).length && (
+                    <div className="empty-results">
+                      <h3>No disputes yet</h3>
+                      <p>Open any audit result and choose “Dispute this audit” to challenge a metric. Its progress appears here.</p>
+                    </div>
+                  )}
+                </div>
+              </section>
+            </div>
+          )}
+
           {view === 'disputes' && data?.access?.canReviewDisputes && (
             <div className="audit-admin-page">
               <section className="audit-card">
@@ -3527,10 +3747,17 @@ export default function Audits() {
                     <h2>Audit disputes</h2>
                     <p>
                       Pending items appear first. Open the original result to review the full verdict, transcript, and highlighted evidence
-                      before deciding.
+                      before deciding. Approving a dispute changes the disputed metric and recalculates the score.
                     </p>
                   </div>
-                  <button onClick={() => bootstrap()}>Refresh</button>
+                  <div className="card-heading-actions">
+                    {data?.access?.canManage && (
+                      <button disabled={savingAdmin === 'repair-disputes'} onClick={repairDisputes} title="Links disputes you approved earlier to the score edits you made by hand, and retires their duplicate snippets">
+                        {savingAdmin === 'repair-disputes' ? 'Linking…' : 'Link earlier approvals'}
+                      </button>
+                    )}
+                    <button onClick={() => bootstrap()}>Refresh</button>
+                  </div>
                 </div>
                 <div className="audit-admin-summary">
                   <div>
@@ -3565,6 +3792,15 @@ export default function Audits() {
                           <small>
                             Submitted by {item.submittedBy || item.submittedByEmail || 'Unknown'} · {formatDate(item.createdAt)}
                           </small>
+                          {item.metricName && (
+                            <p className="audit-dispute-metric">
+                              <b>{item.metricName}</b>
+                              <span>
+                                {item.currentVerdict === 'failed' ? 'Failed' : 'Met'} → {item.proposedVerdict === 'failed' ? 'Failed' : 'Met'}
+                                {item.status === 'approved' ? ' (applied)' : item.status === 'pending' ? ' (requested)' : ' (not changed)'}
+                              </span>
+                            </p>
+                          )}
                           <p>{item.reason}</p>
                           {item.status !== 'pending' && (
                             <small>
@@ -3637,9 +3873,9 @@ export default function Audits() {
             </div>
           )}
 
-          {view === 'settings' && data?.access?.canManage && (
-            <div className="audit-settings-grid">
-              <section className="audit-card">
+          {view.startsWith('settings') && data?.access?.canManage && (
+            <div className="audit-settings-grid single">
+              <section className="audit-card" hidden={settingsPage !== 'settings-agents'}>
                 <div className="card-heading">
                   <div>
                     <span>Intercom directory</span>
@@ -3733,7 +3969,7 @@ export default function Audits() {
                   {savingAdmin === 'save-agents' ? 'Saving…' : `Save ${enabledDraft.length} enabled agents`}
                 </button>
               </section>
-              <section className="audit-card">
+              <section className="audit-card" hidden={settingsPage !== 'settings-access'}>
                 <div className="card-heading">
                   <div>
                     <span>Restricted access</span>
@@ -3757,7 +3993,7 @@ export default function Audits() {
                   {savingAdmin === 'save-access' ? 'Saving…' : 'Save audit access'}
                 </button>
               </section>
-              <section className="audit-card">
+              <section className="audit-card" hidden={settingsPage !== 'settings-self'}>
                 <div className="card-heading">
                   <div>
                     <span>Agent visibility</span>
@@ -3784,7 +4020,7 @@ export default function Audits() {
                   {savingAdmin === 'save-self-access' ? 'Saving…' : 'Save My Audits access'}
                 </button>
               </section>
-              <section className="audit-card">
+              <section className="audit-card" hidden={settingsPage !== 'settings-models'}>
                 <div className="card-heading">
                   <div>
                     <span>Failover order</span>
@@ -3809,7 +4045,7 @@ export default function Audits() {
                   {savingAdmin === 'save-models' ? 'Saving…' : 'Save model chain'}
                 </button>
               </section>
-              <section className="audit-card developer-api-card">
+              <section className="audit-card developer-api-card" hidden={settingsPage !== 'settings-keys'}>
                 <div className="card-heading">
                   <div>
                     <span>Controlled testing access</span>
@@ -3870,6 +4106,14 @@ export default function Audits() {
                   <code>GET /api/external/health</code>
                   <code>GET /api/external/diagnostics</code>
                 </div>
+                {(data.developerKeys || []).some((item) => item.status !== 'active') && (
+                  <div className="developer-key-cleanup">
+                    <span>{(data.developerKeys || []).filter((item) => item.status !== 'active').length} revoked or expired keys</span>
+                    <button className="danger" disabled={savingAdmin === 'delete-key-all'} onClick={() => deleteDeveloperKeys(null)}>
+                      Delete all revoked and expired
+                    </button>
+                  </div>
+                )}
                 <div className="developer-key-list">
                   {(data.developerKeys || []).map((item) => (
                     <article key={item.id} className={item.status}>
@@ -3881,9 +4125,13 @@ export default function Audits() {
                         <small>{item.lastUsedAt ? `Last used ${formatDate(item.lastUsedAt)}` : 'Never used'}</small>
                       </div>
                       <span>{item.status}</span>
-                      {item.status === 'active' && (
+                      {item.status === 'active' ? (
                         <button disabled={savingAdmin === `revoke-${item.id}`} onClick={() => revokeDeveloperKey(item.id)}>
                           Revoke
+                        </button>
+                      ) : (
+                        <button className="danger" disabled={savingAdmin === `delete-key-${item.id}`} onClick={() => deleteDeveloperKeys(item.id)}>
+                          Delete
                         </button>
                       )}
                     </article>
@@ -3891,7 +4139,7 @@ export default function Audits() {
                   {!(data.developerKeys || []).length && <p className="developer-empty">No developer keys have been generated.</p>}
                 </div>
               </section>
-              <section className="audit-card thresholds-card editable">
+              <section className="audit-card thresholds-card editable" hidden={settingsPage !== 'settings-thresholds'}>
                 <div className="card-heading">
                   <div>
                     <span>Confirmed scoring targets</span>
