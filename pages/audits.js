@@ -2095,7 +2095,14 @@ export default function Audits() {
   function openView(event, key) {
     if (event.ctrlKey || event.metaKey || event.button === 1) {
       event.preventDefault();
-      window.open(viewHref(key), '_blank', 'noopener');
+      // A real link click inside the user gesture opens a tab reliably; window.open can be blocked or become a popup.
+      const link = document.createElement('a');
+      link.href = viewHref(key);
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
       return;
     }
     if (event.type === 'auxclick') return;
