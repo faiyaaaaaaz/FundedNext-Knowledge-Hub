@@ -524,6 +524,12 @@ async function processNext(access, sb, jobId) {
     };
     for (const candidate of selection.candidates) rememberReply(candidate.agentId, candidate.lastAdminReplyAt, candidate.id);
     for (const candidate of selection.eligible) for (const at of candidate.agentReplyTimes || []) rememberReply(candidate.agentId, at, candidate.id);
+    // One audit per conversation: a chat that matched two selected agents is only counted once.
+    if (!selection.quotas) selection.eligible = [...new Map(selection.eligible.map((entry) => [String(entry.id), entry])).values()];
+    if (!selection.quotas && selection.eligible.length < selection.requested) {
+      row = await updateJob(sb, row, { selection, status: 'failed', stage: 'Not enough eligible conversations', error: `Only ${selection.eligible.length} unique eligible conversations were found but ${selection.requested} were requested. Nothing was audited. Choose a smaller sample or broader dates.`, total: 0 });
+      return { job: publicJob(row), done: true };
+    }
     let selected = selection.eligible.slice(0, selection.requested);
     if (selection.quotas) {
       selected = []; const used = new Set();
@@ -623,7 +629,14 @@ async function processNext(access, sb, jobId) {
     const saveOnce = async (payload) => {
       const existing = checked(await sb.from('activity_logs').select('id,created_at,metadata').eq('event_type', 'conversation_audit_result').contains('metadata', { jobId: String(jobId), conversationId: String(item.id), agentId: String(payload.agentId), status: 'completed' }).limit(1), 'Could not check for an existing result');
       if (existing?.length) return publicResult(existing[0]);
-      return insertResult(sb, access, payload);
+      const saved = await insertResult(sb, access, payload);
+      // Two workers can pass the check above together. The earliest saved row wins; the later one removes itself.
+      const rivals = checked(await sb.from('activity_logs').select('id,created_at,metadata').eq('event_type', 'conversation_audit_result').contains('metadata', { jobId: String(jobId), conversationId: String(item.id), agentId: String(payload.agentId), status: 'completed' }).order('created_at', { ascending: true }).order('id', { ascending: true }).limit(5), 'Could not confirm the saved result');
+      if (rivals?.length > 1 && String(rivals[0].id) !== String(saved.id)) {
+        await sb.from('activity_logs').delete().eq('id', saved.id);
+        return publicResult(rivals[0]);
+      }
+      return saved;
     };
     const scoreTarget = async (targetId) => {
       const agent = admins.find((candidate) => candidate.id === targetId) || { id: targetId, name: turns.find((turn) => turn.authorId === targetId)?.authorName || `Agent ${targetId}` };
