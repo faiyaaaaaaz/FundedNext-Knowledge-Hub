@@ -1,7 +1,7 @@
 import { referencedFaqs, loadReferencedFaqEvidence } from '../../lib/referencedAuditFaqs';
 import { editDraft, disputeDraft, combineSnippets , persistSnippetDraft } from '../../lib/auditSnippetDrafts.mjs';
 import { translationBatches, parseTranslations } from '../../lib/transcriptTranslation.mjs';
-import { handleScoreAction } from '../../lib/scorecardApi';
+import { handleScoreAction, applyVerdictToResult } from '../../lib/scorecardApi';
 import { scoreScorecardTarget, scorecardResultFields, ticketTargetIds } from '../../lib/scorecardAudit';
 import { ticketTurns, liveChatEfficiency, efficiencySection, liteScorecard } from '../../lib/scorecards.mjs';
 import {
@@ -17,7 +17,7 @@ import {
 } from '../../lib/audits';
 import {
   authenticateExternalApiKey, createExternalApiKey, hasExternalScope,
-  listExternalApiKeys, revokeExternalApiKey, EXTERNAL_SCOPES
+  listExternalApiKeys, revokeExternalApiKey, deleteExternalApiKeys, EXTERNAL_SCOPES
 } from '../../lib/externalAccess';
 
 export const config = { maxDuration: 120 };
@@ -97,7 +97,8 @@ async function snippetDraftList(sb, disputeRows) {
   for (let offset = 0; ; offset += 500) {
     const rows = checked(await sb.from('activity_logs').select('id,agentName:metadata->>agentName,conversationId:metadata->>conversationId,edits:metadata->scorecard->edits')
       .eq('event_type','conversation_audit_result').not('metadata->scorecard->edits','is',null).order('id').range(offset,offset+499), 'Could not load score corrections');
-    for (const row of rows) (row.edits || []).forEach((e,i) => drafts.push(editDraft(row,e,i)));
+    // Edits made by approving a dispute are represented by the dispute's own snippet.
+    for (const row of rows) (row.edits || []).forEach((e,i) => { if (!e.disputeId) drafts.push(editDraft(row,e,i)); });
     if (rows.length < 500) return drafts;
   }
 }
@@ -131,6 +132,56 @@ async function loadAuditAdminData(sb) {
     disputes: (disputeRows || []).map((row) => ({ id: row.id, createdAt: row.created_at, submittedBy: row.user_name || row.user_email || '', submittedByEmail: row.user_email || '', ...(row.metadata || {}), result: byId.get(String(row.metadata?.resultId || '')) || null })),
     snippets: combineSnippets((correctionRows || []).map((row) => ({ id: row.id, createdAt: row.created_at, createdBy: row.user_name || row.user_email || '', active: row.metadata?.active !== false, title: row.metadata?.title || 'Approved audit guidance', instruction: row.metadata?.instruction || '', triggerTerms: row.metadata?.triggerTerms || '', evidence: row.metadata?.evidence || [], ...(row.metadata || {}) })), drafts)
   };
+}
+
+// Disputes an agent raised, or that concern their own results, with the decision trail.
+async function loadMyDisputes(sb, access, identity) {
+  const email = String(access.email || '').trim().toLowerCase();
+  const select = 'id,created_at,user_name,user_email,metadata';
+  const queries = [];
+  if (email) {
+    queries.push(sb.from('activity_logs').select(select).eq('event_type', 'conversation_audit_dispute').ilike('user_email', email).order('created_at', { ascending: false }).limit(300));
+    queries.push(sb.from('activity_logs').select(select).eq('event_type', 'conversation_audit_dispute').ilike('metadata->>agentEmail', email).order('created_at', { ascending: false }).limit(300));
+  }
+  const agentIds = (identity?.agentIds || []).map(String).filter(Boolean);
+  if (agentIds.length) queries.push(sb.from('activity_logs').select(select).eq('event_type', 'conversation_audit_dispute').in('metadata->>agentId', agentIds).order('created_at', { ascending: false }).limit(300));
+  const byId = new Map();
+  for (const query of queries) for (const row of checked(await query, 'Could not load your disputes') || []) byId.set(String(row.id), row);
+  return [...byId.values()].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).map((row) => {
+    const { correction, snippetDraftVersion, ...rest } = row.metadata || {};
+    return { id: row.id, createdAt: row.created_at, submittedBy: row.user_name || row.user_email || '', submittedByEmail: row.user_email || '', ...rest };
+  });
+}
+
+// Links disputes approved before metrics were recorded to the manual score edit
+// that was made for them, and retires the duplicate "Score edit" snippet.
+async function repairApprovedDisputes(sb) {
+  const disputes = checked(await sb.from('activity_logs').select('id,created_at,metadata').eq('event_type', 'conversation_audit_dispute').eq('metadata->>status', 'approved').is('metadata->metricKey', null).limit(1000), 'Could not load approved disputes') || [];
+  const report = { checked: disputes.length, linked: 0, snippetsRetired: 0, unlinked: [] };
+  for (const dispute of disputes) {
+    const meta = dispute.metadata || {};
+    const result = checked(await sb.from('activity_logs').select('id,metadata').eq('id', String(meta.resultId || '')).eq('event_type', 'conversation_audit_result').maybeSingle(), 'Could not load the disputed result');
+    const edits = result?.metadata?.scorecard?.edits || [];
+    const reviewedAt = Date.parse(meta.reviewedAt || '') || 0;
+    const candidates = edits.map((edit, index) => ({ edit, index })).filter(({ edit }) => !edit.disputeId && Date.parse(edit.at || '') >= reviewedAt - 60000);
+    if (!result || candidates.length !== 1) { report.unlinked.push({ disputeId: dispute.id, conversationId: meta.conversationId || '', reason: !result ? 'Result is gone' : candidates.length ? 'More than one later score edit' : 'No score edit was recorded after approval' }); continue; }
+    const { edit, index } = candidates[0];
+    const nextEdits = edits.map((item, i) => (i === index ? { ...item, disputeId: String(dispute.id) } : item));
+    checked(await sb.from('activity_logs').update({ metadata: { ...result.metadata, scorecard: { ...result.metadata.scorecard, edits: nextEdits } } }).eq('id', result.id).select('id').single(), 'Could not link the score edit');
+    const metaNext = { ...meta, metricKey: edit.key, metricName: edit.name, currentVerdict: edit.from, proposedVerdict: edit.to, scoreChange: { metricFrom: edit.from, metricTo: edit.to, linkedFromEarlierEdit: true } };
+    checked(await sb.from('activity_logs').update({ metadata: metaNext }).eq('id', dispute.id).select('id').single(), 'Could not update the dispute');
+    report.linked += 1;
+    const draftKey = -Number(result.id) * 100000 - index - 1;
+    const pointer = checked(await sb.from('settings').select('value').eq('key', 'audit_snippet_row_' + draftKey).maybeSingle(), 'Could not check the duplicate snippet');
+    if (pointer?.value) {
+      const stored = checked(await sb.from('activity_logs').select('id,metadata').eq('id', pointer.value).eq('event_type', 'conversation_audit_correction').maybeSingle(), 'Could not load the duplicate snippet');
+      if (stored && !stored.metadata?.archived) {
+        checked(await sb.from('activity_logs').update({ metadata: { ...stored.metadata, active: false, archived: true } }).eq('id', stored.id).select('id').single(), 'Could not retire the duplicate snippet');
+        report.snippetsRetired += 1;
+      }
+    }
+  }
+  return report;
 }
 
 function conversationPeriod(rows) {
@@ -781,7 +832,7 @@ export default async function handler(req, res) {
         access: { allowed: true, permission, canManage: !access.external && canManageAudits(access), canRun: access.external || ['manager','auditor'].includes(permission), canReviewDisputes, email: access.email || '', config: !access.external && canManageAudits(access) ? await getAuditAccessConfig(sb) : undefined, selfConfig: !access.external && canManageAudits(access) ? await getAuditSelfAccessConfig(sb) : undefined },
         agents: permission === 'self' ? [] : admins, enabledAgentIds: permission === 'self' ? [] : enabledAgentIds, level2AgentIds: permission === 'self' ? [] : level2AgentIds, intercomError, models: permission === 'self' ? [] : await getAuditModels(sb),
         connection: { intercomConfigured: !!keys.intercomToken, geminiKeyCount: (keys.geminiKeyPool || []).length, geminiKeyNames: (keys.geminiKeyPool || []).map((item) => item.name) },
-        thresholds: await getAuditThresholdConfig(sb), rubricVersion: AUDIT_RUBRIC_VERSION, jobs: publicJobs, auditDisputes: auditAdmin.disputes, auditSnippets: auditAdmin.snippets,
+        thresholds: await getAuditThresholdConfig(sb), rubricVersion: AUDIT_RUBRIC_VERSION, jobs: publicJobs, auditDisputes: auditAdmin.disputes, auditSnippets: auditAdmin.snippets, myDisputes: access.external ? [] : await loadMyDisputes(sb, access, identity),
         developerKeys: canManageAudits(access) ? await listExternalApiKeys(sb) : undefined,
         developerScopes: canManageAudits(access) ? EXTERNAL_SCOPES : undefined
       });
@@ -1009,7 +1060,17 @@ export default async function handler(req, res) {
       if (permission === 'self' && !resultOwnedBy(result, access.email, identity.agentIds)) return res.status(403).json({ error: 'You can dispute only your own audit results.' });
       const existing = checked(await sb.from('activity_logs').select('id,metadata').eq('event_type', 'conversation_audit_dispute').contains('metadata', { resultId }).order('created_at', { ascending: false }).limit(1), 'Could not check existing disputes');
       if (existing?.[0]?.metadata?.status === 'pending') throw new Error('This result already has a pending dispute.');
-      const metadata = { resultId, jobId: String(result.jobId || ''), conversationId: String(result.conversationId || ''), agentId: String(result.agentId || ''), agentEmail: result.agentEmail || '', agentName: result.agentName || '', reason, status: 'pending', submittedAt: new Date().toISOString() };
+      // A scorecard dispute must name the metric it challenges, so approval can change that score.
+      const scorecard = row.metadata?.scorecard;
+      const metricKey = String(body.metricKey || '');
+      let metricFields = {};
+      if (scorecard) {
+        const target = [...(scorecard.clusters || []), ...(scorecard.critical?.items || [])].find((item) => item.key === metricKey);
+        if (!target) throw new Error('Choose the metric you are disputing.');
+        const currentVerdict = target.failed ? 'failed' : 'met';
+        metricFields = { metricKey, metricName: target.name, currentVerdict, proposedVerdict: currentVerdict === 'failed' ? 'met' : 'failed', metricIsCritical: !!(scorecard.critical?.items || []).find((item) => item.key === metricKey) };
+      }
+      const metadata = { resultId, jobId: String(result.jobId || ''), conversationId: String(result.conversationId || ''), agentId: String(result.agentId || ''), agentEmail: result.agentEmail || '', agentName: result.agentName || '', reason, ...metricFields, status: 'pending', submittedAt: new Date().toISOString() };
       const created = checked(await sb.from('activity_logs').insert({ actor_role: access.role, session_id: access.sessionId, user_name: access.name, user_email: access.email, auth_provider: access.authProvider, event_type: 'conversation_audit_dispute', success: true, metadata }).select('id,created_at,user_name,user_email,metadata').single(), 'Could not submit the audit dispute');
       return res.json({ dispute: { id: created.id, createdAt: created.created_at, submittedBy: created.user_name || created.user_email || '', submittedByEmail: created.user_email || '', ...created.metadata } });
     }
@@ -1057,11 +1118,37 @@ export default async function handler(req, res) {
       const correction = String(body.correction || '').trim().slice(0, 6000);
       if (decision === 'approved' && correction.length < 20) throw new Error('Add the corrected audit guidance before approving this dispute.');
       const scoreDirection = disputeScoreDirection(row.metadata?.reason);
-      const metadata = { ...(row.metadata || {}), status: decision, reviewerNote, correction, scoreDirection, reviewedAt: new Date().toISOString(), reviewedBy: access.name || access.email || '' };
-      if (decision === 'approved') metadata.snippetDraftVersion = 1;
+      const reviewer = access.name || access.email || '';
+      const metadata = { ...(row.metadata || {}), status: decision, reviewerNote, correction, scoreDirection, reviewedAt: new Date().toISOString(), reviewedBy: reviewer };
+      let scoreChange = null;
+      if (decision === 'approved') {
+        metadata.snippetDraftVersion = 1;
+        // Approving a metric dispute changes that metric's score right now.
+        if (row.metadata?.metricKey) {
+          const result = checked(await sb.from('activity_logs').select('id,created_at,metadata').eq('id', String(row.metadata.resultId)).eq('event_type', 'conversation_audit_result').maybeSingle(), 'Could not load the disputed result');
+          const live = [...(result?.metadata?.scorecard?.clusters || []), ...(result?.metadata?.scorecard?.critical?.items || [])].find((item) => item.key === row.metadata.metricKey);
+          if (!live) throw new Error('The disputed metric no longer exists on this result.');
+          const wantFailed = row.metadata.proposedVerdict === 'failed';
+          if (!!live.failed !== wantFailed) {
+            const before = result.metadata.scorecard;
+            const applied = await applyVerdictToResult(sb, result, { key: row.metadata.metricKey, failed: wantFailed, reason: reviewerNote || `Dispute approved: ${String(row.metadata.reason || '').slice(0, 400)}`, by: reviewer, extra: { disputeId: String(row.id) } });
+            scoreChange = { from: before.totalPoints ?? 0, to: applied.after.totalPoints ?? 0, outcome: applied.after.outcome, metricFrom: row.metadata.currentVerdict, metricTo: row.metadata.proposedVerdict };
+          } else scoreChange = { alreadyApplied: true, metricTo: row.metadata.proposedVerdict };
+          metadata.scoreChange = scoreChange;
+        }
+      }
       checked(await sb.from('activity_logs').update({ metadata }).eq('id', disputeId).eq('metadata->>status','pending').select('id').single(), 'Could not save dispute decision');
       const savedSnippet = decision === 'approved' ? disputeDraft({id:row.id,metadata}) : null;
       return res.json({ dispute: { id: row.id, createdAt: row.created_at, submittedBy: row.user_name || row.user_email || '', submittedByEmail: row.user_email || '', ...metadata }, snippet: savedSnippet });
+    }
+    if (action === 'repair-disputes') {
+      if (access.external || !canManageAudits(access)) return res.status(403).json({ error: 'Master audit access is required.' });
+      return res.json(await repairApprovedDisputes(sb));
+    }
+    if (action === 'delete-external-key') {
+      if (access.external || !canManageAudits(access)) return res.status(403).json({ error: 'Master audit access is required to delete developer API keys.' });
+      const removed = await deleteExternalApiKeys({ id: body.id, allInactive: body.allInactive === true }, sb);
+      return res.json({ removed, keys: await listExternalApiKeys(sb) });
     }
     const requestedSnippetId = body.id;
     if (['verify-audit-snippet','update-audit-snippet','delete-audit-snippet'].includes(action)) {
