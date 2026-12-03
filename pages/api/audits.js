@@ -619,6 +619,12 @@ async function processNext(access, sb, jobId) {
     row = await updateJob(sb, row, { stage: 'Matching current FAQs, Notices and approved corrections' });
     const knowledge = await retrieveAuditEvidence(sb, redacted.transcript, { keys });
     const produced = [];
+    // A slow chat can outlive its claim, letting a second request score the same chat. Save each agent's result only once per batch.
+    const saveOnce = async (payload) => {
+      const existing = checked(await sb.from('activity_logs').select('id,created_at,metadata').eq('event_type', 'conversation_audit_result').contains('metadata', { jobId: String(jobId), conversationId: String(item.id), agentId: String(payload.agentId), status: 'completed' }).limit(1), 'Could not check for an existing result');
+      if (existing?.length) return publicResult(existing[0]);
+      return insertResult(sb, access, payload);
+    };
     const scoreTarget = async (targetId) => {
       const agent = admins.find((candidate) => candidate.id === targetId) || { id: targetId, name: turns.find((turn) => turn.authorId === targetId)?.authorName || `Agent ${targetId}` };
       const prefix = `${item.id}:${targetId}:`; const ahtAnchors = {};
@@ -629,7 +635,7 @@ async function processNext(access, sb, jobId) {
         const outcome = await scoreScorecardTarget({ sb, keys, deadlineAt, conversation, turns, targetId, agent, level2, redacted, knowledge, metrics, thresholds: meta.thresholds, admins, ticketBundle, cachedLookup: (fingerprint) => cachedAuditResult(sb, fingerprint) });
         const hit = outcome.cached || null;
         const fields = hit ? { scorecardVersion: 2, scorecardRevision: hit.scorecardRevision, track: hit.track, scorecard: hit.scorecard, scorecardLite: hit.scorecardLite, audit: hit.audit, ...(hit.ticket ? { ticket: hit.ticket } : {}), auditInputFingerprint: outcome.fingerprint } : scorecardResultFields(outcome);
-        return insertResult(sb, access, {
+        return saveOnce({
           jobId: String(jobId), status: 'completed', conversationId: String(item.id), conversationDate: conversation.created_at ? new Date(conversation.created_at * 1000).toISOString() : '',
           agentId: targetId, agentName: agent.name, agentEmail: agent.email || '', intercomLink: intercomLink(conversation), metrics: outcome.track === 'pstf' ? { supportLevel: 'level2', pstf: true } : metrics,
           evidence: (knowledge.evidence || []).map(({ kind, id, title, url, postedAt }) => ({ kind, id, title, url, postedAt })), evidenceRetrievedAt: knowledge.retrievedAt,
@@ -642,7 +648,7 @@ async function processNext(access, sb, jobId) {
       const cached = await cachedAuditResult(sb, auditFingerprint);
       const model = cached ? null : await runAuditModel({ transcript: redacted.transcript, evidence: knowledge.evidence, metrics, targetAgent: { token: redacted.agentTokens[targetId] || '[TARGET_AGENT]', conversationAt: conversation.created_at ? new Date(conversation.created_at * 1000).toISOString() : '' } }, sb, { deadlineAt, keys });
       const restoredAudit = cached?.audit || restoreAuditTokens(model.audit, redacted.tokenReplacements);
-      return insertResult(sb, access, {
+      return saveOnce({
         jobId: String(jobId), status: 'completed', conversationId: String(item.id), conversationDate: conversation.created_at ? new Date(conversation.created_at * 1000).toISOString() : '',
         agentId: targetId, agentName: agent.name, agentEmail: agent.email || '', intercomLink: intercomLink(conversation), audit: restoredAudit, metrics,
         evidence: knowledge.evidence.map(({ kind, id, title, url, postedAt }) => ({ kind, id, title, url, postedAt })), evidenceRetrievedAt: knowledge.retrievedAt,
