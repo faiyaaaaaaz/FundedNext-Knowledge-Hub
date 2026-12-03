@@ -1,4 +1,4 @@
-import { averageReplyMetric, handlingEventAnchors, liveChatEfficiency } from '../lib/scorecards.mjs';
+import { averageReplyMetric, handlingEventAnchors, liveChatEfficiency, attentionOf } from '../lib/scorecards.mjs';
 import { useEffect, useId, useState } from 'react';
 import {
   anchorLabel,
@@ -26,6 +26,35 @@ function Chip({ tone = 'none', strong = false, title, children }) {
       {children}
     </span>
   );
+}
+
+// Manager attention: Flags (something outside the scorecard) and Risks (timing that passed but deserves a look).
+// Neither ever changes a score.
+export function FlagIcon() {
+  return (
+    <svg className="scm-ico" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" focusable="false">
+      <path d="M3.5 14V2.2M3.5 2.8h8.2l-1.9 3 1.9 3H3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+export function RiskIcon() {
+  return (
+    <svg className="scm-ico" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" focusable="false">
+      <path d="M8 2.2 14.3 13H1.7L8 2.2Z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M8 6.6v3M8 11.4v.1" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+export function AttentionChip({ item }) {
+  return (
+    <Chip tone={item.type === 'flag' ? 'flag' : 'caution'} title={item.reason}>
+      {item.type === 'flag' ? <FlagIcon /> : <RiskIcon />}
+      {item.type === 'flag' ? `Flag · ${item.label}` : item.label}
+    </Chip>
+  );
+}
+export function resultAttention(result) {
+  return result?.scorecard ? attentionOf(reviewMetrics(result)) : [];
 }
 
 export function ScorecardRing({ percent, tone = 'good', size = '' }) {
@@ -416,6 +445,7 @@ export default function ScorecardVerdict({ result, turns = [], canReview = false
   const efficiency = sc.efficiency;
   const summary = sc.summary || {};
   const reasons = sc.manualReviewReasons || [];
+  const attention = attentionOf(sc);
   const unverified = sc.unverifiedFindings || [];
   const manualChecks = sc.manualChecks || [];
   const rid = (key) => `scm-${uid}-${key}`;
@@ -478,6 +508,7 @@ export default function ScorecardVerdict({ result, turns = [], canReview = false
             </Chip>
             <Chip tone="none">{trackLabel(sc)}</Chip>
             {sc.manualReview ? <Chip tone="watch">Manual review</Chip> : null}
+            {attention.map((item) => <AttentionChip key={item.key} item={item} />)}
           </div>
           <h3 className="scm-points">
             {sc.totalPoints ?? 0} <span>/ {sc.maxPoints ?? 100} points</span>
@@ -512,6 +543,23 @@ export default function ScorecardVerdict({ result, turns = [], canReview = false
         </section>
       ) : null}
 
+      {attention.length ? (
+        <section className="scm-attention" aria-label="For managers">
+          <span className="scm-label">For managers · no marks deducted</span>
+          <ul>
+            {attention.map((item) => (
+              <li key={item.key} className={`scm-att scm-att-${item.type}`}>
+                <span className="scm-att-ico">{item.type === 'flag' ? <FlagIcon /> : <RiskIcon />}</span>
+                <div>
+                  <b>{item.type === 'flag' ? 'Flag' : 'Risk'} · {item.label}</b>
+                  <p>{item.reason}</p>
+                  {item.evidence?.length ? <Evidence items={item.evidence} turns={turns} agentId={result.agentId} onJump={onJump} canJump={canJump} /> : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       {(summary.strengths || []).length ? (
         <section className="scm-list-block">
           <span className="scm-label">Strengths</span>
@@ -743,52 +791,87 @@ export function ResultFacts({ result, request }) {
 export function ScorecardResultCard({ result, onCompare, conversationLine, request }) {
   const sc = reviewMetrics(result);
   const outcome = outcomeInfo(sc);
-  const failed = (sc.clusters || []).filter((cluster) => cluster.failed);
-  const metrics = (sc.efficiency?.metrics || []).filter((metric) => metric.key !== 'resolution');
+  const failed = (sc.clusters || []).filter((cluster) => cluster.failed && !cluster.deterministic);
+  const metrics = (sc.efficiency?.metrics || []).filter((metric) => ['frt', 'art', 'aht', 'sla'].includes(metric.key));
+  const attention = attentionOf(sc);
+  const shown = attention.slice(0, 2);
   return (
-    <article className="audit-result-card scm-card">
-      <div className="result-summary">
-        <div className="result-agent">
-          {conversationLine}
-          <h3>{result.agentName}</h3>
-          <div className="scm-chips">
-            <Chip tone="none">{trackLabel(sc)}</Chip>
-            <Chip tone={outcome.tone} strong={outcome.strong}>
-              {outcome.label}
-            </Chip>
-            {sc.manualReview ? <Chip tone="watch">Manual review</Chip> : null}
-          </div>
-          {failed.length ? (
-            <div className="scm-chips" aria-label="Failed metrics">
-              {failed.slice(0, 3).map((cluster) => (
-                <Chip key={cluster.key} tone="risk">
-                  {cluster.name}
-                </Chip>
-              ))}
-              {failed.length > 3 ? <Chip tone="none">+{failed.length - 3} more</Chip> : null}
-            </div>
-          ) : null}
-          {metrics.length ? (
-            <div className="scm-chips" role="group" aria-label="Efficiency Metrics">
-              {metrics.map((metric) => {
-                const status = metricStatusInfo(metric.status);
-                const hasValue = metric.value !== null && metric.value !== undefined;
-                const target = targetText(metric);
-                return (
-                  <Chip key={metric.key} tone={status.tone} title={`${metric.label}: ${status.label}${target ? ` (target ${target})` : ''}`}>
-                    {efficiencyShort(metric.key)} {hasValue ? secondsText(metric.value) : 'n/a'}
-                  </Chip>
-                );
-              })}
-            </div>
-          ) : null}
+    <article className={`audit-result-card scm-card scm-card-v2 scm-outcome-${outcome.key}`}>
+      <header className="scm-card-top">
+        <div className="scm-card-conversation">{conversationLine}</div>
+        <div className="scm-card-badges">
+          <Chip tone="none">{trackLabel(sc)}</Chip>
+          <Chip tone={outcome.tone} strong={outcome.strong}>{outcome.label}</Chip>
+          {sc.manualReview ? <Chip tone="watch" title={(sc.manualReviewReasons || []).join(' ')}>Manual review</Chip> : null}
         </div>
-        <ResultFacts key={result.id} result={result} request={request} />
+      </header>
+
+      <div className="scm-card-main">
+        <div className="scm-card-who">
+          <h3>{result.agentName}</h3>
+          <ResultFacts key={result.id} result={result} request={request} />
+        </div>
         <ScorecardRing percent={percentOf(sc)} tone={outcome.tone} />
         <button type="button" className="view-result-button" onClick={() => onCompare(result)}>
           <span>View result</span>
           <i>→</i>
         </button>
+      </div>
+
+      <div className="scm-card-grid">
+        <section className="scm-card-block" aria-label="Scorecard">
+          <span className="scm-card-label">Scorecard</span>
+          {failed.length || sc.critical?.failed ? (
+            <div className="scm-chips">
+              {(sc.critical?.items || []).filter((item) => item.failed).map((item) => <Chip key={item.key} tone="risk" strong>{item.name}</Chip>)}
+              {failed.slice(0, 3).map((cluster) => <Chip key={cluster.key} tone="risk">{cluster.name}</Chip>)}
+              {failed.length > 3 ? <Chip tone="none">+{failed.length - 3} more</Chip> : null}
+            </div>
+          ) : (
+            <p className="scm-card-quiet">Every metric met</p>
+          )}
+        </section>
+
+        <section className="scm-card-block" aria-label="Speed">
+          <span className="scm-card-label">Speed</span>
+          {metrics.length ? (
+            <div className="scm-speed-row">
+              {metrics.map((metric) => {
+                const status = metricStatusInfo(metric.status);
+                const hasValue = metric.value !== null && metric.value !== undefined;
+                const target = targetText(metric);
+                return (
+                  <div key={metric.key} className={`scm-speed scm-speed-${status.tone}`} title={`${metric.label}: ${status.label}${target ? ` (target ${target})` : ''}`}>
+                    <small>{efficiencyShort(metric.key)}</small>
+                    <b>{hasValue ? secondsText(metric.value) : 'n/a'}</b>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="scm-card-quiet">Not measured</p>
+          )}
+        </section>
+
+        <section className="scm-card-block" aria-label="For managers">
+          <span className="scm-card-label">For managers</span>
+          {shown.length ? (
+            <ul className="scm-card-att">
+              {shown.map((item) => (
+                <li key={item.key} className={`scm-att-${item.type}`} title={item.reason}>
+                  <span className="scm-att-ico">{item.type === 'flag' ? <FlagIcon /> : <RiskIcon />}</span>
+                  <div>
+                    <b>{item.type === 'flag' ? 'Flag' : 'Risk'} · {item.label}</b>
+                    <p>{item.reason}</p>
+                  </div>
+                </li>
+              ))}
+              {attention.length > shown.length ? <li className="scm-card-more">+{attention.length - shown.length} more in the full result</li> : null}
+            </ul>
+          ) : (
+            <p className="scm-card-quiet">Nothing to review</p>
+          )}
+        </section>
       </div>
     </article>
   );

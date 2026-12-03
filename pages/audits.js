@@ -3,8 +3,8 @@ import Head from 'next/head';
 import Link from 'next/link';
 import { ConversationSearch, MetricScoresView, AgentScoresView } from '../components/ScoreViews';
 import { humanEfficiencyStory } from '../lib/auditFeedback.mjs';
-import ScorecardVerdict, { ResultFacts, ScorecardResultCard } from '../components/ScorecardVerdict';
-import { liveChatEfficiency, handlingEventAnchors } from '../lib/scorecards.mjs';
+import ScorecardVerdict, { ResultFacts, ScorecardResultCard, resultAttention, FlagIcon, RiskIcon } from '../components/ScorecardVerdict';
+import { liveChatEfficiency, handlingEventAnchors, attentionSummary } from '../lib/scorecards.mjs';
 import { anchorTargetId, evidenceAsDeduction, historyJobMatches, scorecardKpis } from '../components/scorecardFormat.mjs';
 
 function Logo() {
@@ -552,6 +552,7 @@ function Metric({ label, value, detail, tone = '' }) {
         ? '★'
         : /review/i.test(label)
           ? '!'
+          : /flag/i.test(label) ? '⚑' : /risk/i.test(label) ? '▲'
           : /chat/i.test(label)
             ? '✓'
             : '#';
@@ -625,6 +626,17 @@ function AuditSnippetEditor({ snippet, busy, onSave, onDelete, onVerify }) {
       }),
     [snippet.id, snippet.updatedAt],
   );
+  // The main button says what pressing it will do, and rests as a disabled status once nothing is left to save.
+  const verified = !snippet.verification || snippet.verification === 'verified';
+  const wasActive = snippet.active !== false;
+  const textChanged = draft.title !== (snippet.title || '') || draft.triggerTerms !== (snippet.triggerTerms || '') || draft.instruction !== (snippet.instruction || '');
+  const saveState = !verified
+    ? { label: 'Verify and activate rule', hint: 'Checks the rule against the FAQ and Notices, then activates it.', tone: 'verify', idle: false }
+    : textChanged
+      ? { label: draft.active === wasActive ? 'Save edits' : draft.active ? 'Save edits and activate' : 'Save edits and deactivate', hint: 'Saves your edits to this rule.', tone: draft.active === wasActive ? 'save' : draft.active ? 'activate' : 'deactivate', idle: false }
+      : draft.active !== wasActive
+        ? { label: draft.active ? 'Activate rule' : 'Deactivate rule', hint: draft.active ? 'Future audits will follow this rule.' : 'Future audits will ignore this rule.', tone: draft.active ? 'activate' : 'deactivate', idle: false }
+        : { label: wasActive ? '✓ Active · nothing to save' : 'Inactive · nothing to save', hint: 'No unsaved changes.', tone: wasActive ? 'on' : 'off', idle: true };
   return (
     <article className={`audit-snippet-card ${draft.active ? '' : 'inactive'}`}>
       <header>
@@ -677,8 +689,8 @@ function AuditSnippetEditor({ snippet, busy, onSave, onDelete, onVerify }) {
         <button className="danger" disabled={busy} onClick={() => onDelete(snippet)}>
           Delete
         </button>
-        <button className="primary" disabled={busy || draft.instruction.trim().length < 20} onClick={() => onSave(snippet, draft)}>
-          Save changes
+        <button className={`primary tone-${saveState.tone} ${saveState.idle ? 'is-saved' : ''}`} disabled={busy || saveState.idle || draft.instruction.trim().length < 20} onClick={() => onSave(snippet, draft)} title={saveState.hint}>
+          {saveState.label}
         </button>
       </footer>
     </article>
@@ -2148,6 +2160,9 @@ export default function Audits() {
   const [selectedHistoryJobs, setSelectedHistoryJobs] = useState([]);
   const [deletingHistory, setDeletingHistory] = useState(false);
   const [failsFirst,setFailsFirst] = useState(false);
+  const [resultFilter, setResultFilter] = useState('all');
+  useEffect(() => { setResultFilter('all'); }, [currentJob?.id]);
+  const [historyAttention, setHistoryAttention] = useState('all');
   const [historyFilter, setHistoryFilter] = useState('scorecard');
   const stopRef = useRef(false);
   const processingRef = useRef(false);
@@ -2167,6 +2182,21 @@ export default function Audits() {
     );
   }, [data?.agents, adminAgentSearch]);
   const completedResults = results.filter((item) => item.status === 'completed');
+  // Manager filters for a scorecard batch. Flags and Risks never change a score; they only help a manager find chats worth a look.
+  const resultTags = (result) => {
+    const tags = new Set();
+    const card = result.scorecard;
+    if (!card || result.status !== 'completed') return tags;
+    if (card.critical?.failed) tags.add('critical');
+    if (['fail', 'critical_fail'].includes(card.outcome)) tags.add('below');
+    if (card.manualReview) tags.add('manual');
+    for (const item of resultAttention(result)) { tags.add(item.type); if (item.type === 'risk') tags.add(`risk-${item.key}`); }
+    return tags;
+  };
+  const tagCounts = {};
+  for (const result of results) for (const tag of resultTags(result)) tagCounts[tag] = (tagCounts[tag] || 0) + 1;
+  const filteredResults = currentJob?.scorecard === true && resultFilter !== 'all' ? results.filter((result) => resultTags(result).has(resultFilter)) : results;
+  const attentionTotals = attentionSummary(completedResults.filter((item) => item.scorecard).map((item) => item.scorecard));
   // Results may be saved out of order by parallel workers before the job's
   // sequential checkpoint advances. Derive the visible totals from the same
   // saved result set used for the cards and averages.
@@ -2203,6 +2233,14 @@ export default function Audits() {
       stopRef.current = true;
       window.removeEventListener('popstate', onPop);
     };
+  }, []);
+
+  // Scrolling while Ctrl is held (or a trackpad pinch, which browsers send as Ctrl + wheel) would shrink the whole page.
+  // Keyboard zoom (Ctrl and +/-) still works.
+  useEffect(() => {
+    const keepZoom = (event) => { if (event.ctrlKey) event.preventDefault(); };
+    window.addEventListener('wheel', keepZoom, { passive: false });
+    return () => window.removeEventListener('wheel', keepZoom);
   }, []);
 
   useEffect(() => {
@@ -2881,7 +2919,12 @@ export default function Audits() {
     );
 
   const settingsPage = view === 'settings' ? 'settings-agents' : view;
-  const historyJobs = (data?.jobs || []).filter((job) => historyJobMatches(job, historyFilter));
+  const historyAttentionCount = (job, key) => {
+    const s = job.scoreSummary || {};
+    return key === 'critical' ? Number(s.criticalFailures || 0) : key === 'flag' ? Number(s.flagged || 0) : key === 'risk' ? Number(s.risky || 0) : key === 'manual' ? Number(s.manualReview || 0) : 1;
+  };
+  const scorecardJobs = (data?.jobs || []).filter((job) => historyJobMatches(job, historyFilter));
+  const historyJobs = historyFilter === 'scorecard' && historyAttention !== 'all' ? scorecardJobs.filter((job) => historyAttentionCount(job, historyAttention) > 0) : scorecardJobs;
   const progress = currentJob?.total ? Math.round((currentJob.processed / currentJob.total) * 100) : 0;
   const avg = (key) =>
     completedResults.length
@@ -3436,6 +3479,8 @@ export default function Audits() {
                             <Metric label="Pass rate" value={kpi.passRate} />
                             <Metric label="Critical failures" value={kpi.criticalFailures} />
                             <Metric label="Manual review" value={kpi.manualReview} />
+                            <Metric label="Flagged" value={attentionTotals.flagged} />
+                            <Metric label="Timing risks" value={attentionTotals.risky} />
                           </>
                         );
                       })()
@@ -3466,7 +3511,7 @@ export default function Audits() {
                     <div>
                       <h2>Conversation evaluations</h2><label className="audit-fails-toggle"><input type="checkbox" checked={failsFirst} onChange={event=>setFailsFirst(event.target.checked)} /><span>Show failed evaluations first</span></label>
                       <p>
-                        {results.length} saved result{results.length === 1 ? '' : 's'} in this batch.
+                        {filteredResults.length === results.length ? `${results.length} saved result${results.length === 1 ? 's' : ''} in this batch.` : `Showing ${filteredResults.length} of ${results.length} saved results.`}
                       </p>
                     </div>
                     <div>
@@ -3477,8 +3522,29 @@ export default function Audits() {
                       </button>
                     </div>
                   </section>
-                  <div className="audit-result-list">
-                    {(failsFirst ? [...results].sort((a,b)=>Number(isFailedEvaluation(b))-Number(isFailedEvaluation(a))) : results).map((result) => (
+                  {currentJob?.scorecard === true && !!results.length && (
+                    <div className="scm-filterbar" role="group" aria-label="Filter conversations">
+                      <span>Filter</span>
+                      {[
+                        ['all', 'All', results.length, ''],
+                        ['critical', 'Critical failure', tagCounts.critical || 0, ''],
+                        ['below', 'Below pass mark', tagCounts.below || 0, ''],
+                        ['manual', 'Manual review', tagCounts.manual || 0, ''],
+                        ['flag', 'Flagged', tagCounts.flag || 0, 'flag'],
+                        ['risk', 'Any risk', tagCounts.risk || 0, 'caution'],
+                        ['risk-art', 'ART risk', tagCounts['risk-art'] || 0, 'caution'],
+                        ['risk-aht', 'AHT risk', tagCounts['risk-aht'] || 0, 'caution'],
+                      ].map(([key, label, count, tone]) => (
+                        <button key={key} type="button" className={`scm-filter ${tone}`} aria-pressed={resultFilter === key} disabled={key !== 'all' && !count && resultFilter !== key} onClick={() => setResultFilter(key)}>
+                          {key === 'flag' && <FlagIcon />}
+                          {key.startsWith('risk') && <RiskIcon />}
+                          {label}
+                          <b>{count}</b>
+                        </button>
+                      ))}
+                    </div>
+                  )}                  <div className="audit-result-list">
+                    {(failsFirst ? [...filteredResults].sort((a,b)=>Number(isFailedEvaluation(b))-Number(isFailedEvaluation(a))) : filteredResults).map((result) => (
                       <ResultCard request={request}
                         key={result.id || `${result.conversationId}-${result.agentId}-${result.status}`}
                         result={result}
@@ -3486,6 +3552,12 @@ export default function Audits() {
                         onRetry={data?.access?.canRun ? retryConversation : null}
                       />
                     ))}
+                    {!!results.length && !filteredResults.length && (
+                      <div className="empty-results">
+                        <h3>No conversations match this filter</h3>
+                        <p>Choose another filter above, or All to see every result.</p>
+                      </div>
+                    )}
                     {!results.length && (
                       <div className="empty-results">
                         <StatusOrb state={running ? 'checking' : 'offline'} />
@@ -3555,7 +3627,19 @@ export default function Audits() {
                     </select>
                   </label>
                 </div>
-                {data?.access?.canManage && !!historyJobs.length && (
+                {historyFilter === 'scorecard' && (
+                  <div className="scm-filterbar" role="group" aria-label="Filter audit batches">
+                    <span>Batches with</span>
+                    {[['all', 'Any result', ''], ['critical', 'Critical failures', ''], ['manual', 'Manual review', ''], ['flag', 'Flags', 'flag'], ['risk', 'Timing risks', 'caution']].map(([key, label, tone]) => (
+                      <button key={key} type="button" className={`scm-filter ${tone}`} aria-pressed={historyAttention === key} onClick={() => { setHistoryAttention(key); setSelectedHistoryJobs([]); }}>
+                        {key === 'flag' && <FlagIcon />}
+                        {key === 'risk' && <RiskIcon />}
+                        {label}
+                        <b>{key === 'all' ? scorecardJobs.length : scorecardJobs.filter((job) => historyAttentionCount(job, key) > 0).length}</b>
+                      </button>
+                    ))}
+                  </div>
+                )}                {data?.access?.canManage && !!historyJobs.length && (
                   <div className="history-selection-bar">
                     <label>
                       <input
@@ -3628,6 +3712,15 @@ export default function Audits() {
                               <b className="process" title="Critical failures">
                                 Critical {job.scoreSummary.criticalFailures ?? 0}
                               </b>
+                              <b className="efficiency" title="Results that need a manual review">
+                                Manual {job.scoreSummary.manualReview ?? 0}
+                              </b>
+                              <b className="scm-count-flag" title="Conversations with a manager flag">
+                                <FlagIcon /> {job.scoreSummary.flagged ?? 0}
+                              </b>
+                              <b className="scm-count-risk" title="Conversations with an ART or AHT risk (no marks deducted)">
+                                <RiskIcon /> {job.scoreSummary.risky ?? 0}
+                              </b>
                             </span>
                           )}
                           {job.scoreSummary && !job.scoreSummary.scorecard && (
@@ -3636,6 +3729,13 @@ export default function Audits() {
                               <b className="efficiency">E {job.scoreSummary.efficiency}</b>
                               <b className="process">P {job.scoreSummary.process}</b>
                               <b className="final">Final {job.scoreSummary.final}</b>
+                            </span>
+                          )}
+                          {job.scorecard === true && job.scoreSummary?.scorecard && (job.scoreSummary.frt != null || job.scoreSummary.art != null || job.scoreSummary.aht != null) && (
+                            <span className="history-timing">
+                              <b title="Average first response time"><small>FRT</small>{secondsText(job.scoreSummary.frt)}</b>
+                              <b title="Average response time"><small>ART</small>{secondsText(job.scoreSummary.art)}</b>
+                              <b title="Average handling time"><small>AHT</small>{secondsText(job.scoreSummary.aht)}</b>
                             </span>
                           )}
                           {job.timingSummary && (
