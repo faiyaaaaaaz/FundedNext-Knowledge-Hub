@@ -2449,7 +2449,15 @@ export default function Audits() {
         if (!paceRef.current && finishedNow > 0) paceRef.current = { at: Date.now(), base: finishedNow };
         else if (paceRef.current && finishedNow - paceRef.current.base >= 1) setPace({ perChat: (Date.now() - paceRef.current.at) / 1000 / (finishedNow - paceRef.current.base) });
         setCurrentJob(result.job);
-        if (result.results?.length) setResults((current) => [...current, ...result.results]);
+        if (result.results?.length) setResults((current) => {
+          const seen = new Set(); const merged = [];
+          for (const item of [...current, ...result.results]) {
+            const identity = item.conversationId ? `${item.conversationId}:${item.agentId || ''}:${item.status === 'completed' ? 'c' : item.status}` : `id:${item.id}`;
+            if (seen.has(String(item.id)) || seen.has(identity)) continue;
+            seen.add(String(item.id)); seen.add(identity); merged.push(item);
+          }
+          return merged;
+        });
         if (result.processed && result.processed.status !== 'completed') {
           const fresh = await fetch(`/api/audits?action=job&id=${encodeURIComponent(jobId)}`, { headers: { 'x-app-session': token } }).then(
             (response) => response.json(),
