@@ -788,53 +788,91 @@ export function ResultFacts({ result, request }) {
   </dl>;
 }
 
+// Why a conversation lost marks, in plain words: one row per failed Critical check or scored metric.
+export function failureReasons(sc) {
+  const rows = [];
+  const clip = (value, max = 220) => { const text = String(value || '').replace(/\s+/g, ' ').trim(); return text.length > max ? `${text.slice(0, max - 1)}…` : text; };
+  for (const item of sc.critical?.items || []) {
+    if (!item.failed) continue;
+    const causes = (item.rootCauses || []).filter((cause) => cause.marked);
+    const finding = causes.flatMap((cause) => cause.findings || [])[0];
+    rows.push({ key: `c-${item.key}`, name: item.name, points: 'Score 0%', critical: true, reason: clip(finding?.what) || causes.map((cause) => cause.label).join(', ') || 'Overturned by an auditor edit.' });
+  }
+  for (const cluster of sc.clusters || []) {
+    if (!cluster.failed) continue;
+    let reason = '';
+    if (cluster.deterministic) {
+      const slips = (sc.efficiency?.metrics || []).filter((metric) => metric.status === 'breach' && metric.key !== 'resolution');
+      reason = slips.map((metric) => {
+        const hasValue = metric.value !== null && metric.value !== undefined;
+        const target = targetText(metric);
+        const detail = metric.key === 'aht' && metric.reasons?.length ? clip(metric.reasons[0], 120) : '';
+        return `${efficiencyShort(metric.key)} ${hasValue ? secondsText(metric.value) : 'not met'}${target ? ` against a ${target} target` : ''}${detail ? ` · ${detail}` : ''}`;
+      }).join(' · ') || 'A timing target was missed.';
+    } else {
+      const causes = (cluster.rootCauses || []).filter((cause) => cause.marked);
+      const finding = causes.flatMap((cause) => cause.findings || [])[0];
+      reason = clip(finding?.what) || causes.map((cause) => cause.label).join(', ') || 'Overturned by an auditor edit.';
+    }
+    rows.push({ key: cluster.key, name: cluster.name, points: sc.critical?.failed ? '' : `−${Math.max(0, (cluster.max || 0) - (cluster.earned || 0))} pts`, critical: false, reason });
+  }
+  return rows;
+}
+
 export function ScorecardResultCard({ result, onCompare, conversationLine, request }) {
   const sc = reviewMetrics(result);
   const outcome = outcomeInfo(sc);
-  const failed = (sc.clusters || []).filter((cluster) => cluster.failed && !cluster.deterministic);
+  const reasons = failureReasons(sc);
   const metrics = (sc.efficiency?.metrics || []).filter((metric) => ['frt', 'art', 'aht', 'sla'].includes(metric.key));
   const attention = attentionOf(sc);
-  const shown = attention.slice(0, 2);
+  const shown = attention.slice(0, 3);
+  const manual = sc.manualReview ? (sc.manualReviewReasons || []).filter(Boolean).slice(0, 2) : [];
   return (
-    <article className={`audit-result-card scm-card scm-card-v2 scm-outcome-${outcome.key}`}>
-      <header className="scm-card-top">
-        <div className="scm-card-conversation">{conversationLine}</div>
-        <div className="scm-card-badges">
+    <article className={`audit-result-card scm-card scm-c3 scm-outcome-${outcome.key}`}>
+      <header className="scm-c3-head">
+        <div className="scm-c3-conversation">{conversationLine}</div>
+        <div className="scm-c3-badges">
           <Chip tone="none">{trackLabel(sc)}</Chip>
           <Chip tone={outcome.tone} strong={outcome.strong}>{outcome.label}</Chip>
-          {sc.manualReview ? <Chip tone="watch" title={(sc.manualReviewReasons || []).join(' ')}>Manual review</Chip> : null}
+          {sc.manualReview ? <Chip tone="watch" title={manual.join(' ')}>Manual review</Chip> : null}
         </div>
       </header>
 
-      <div className="scm-card-main">
-        <div className="scm-card-who">
+      <div className="scm-c3-main">
+        <ScorecardRing percent={percentOf(sc)} tone={outcome.tone} />
+        <div className="scm-c3-who">
           <h3>{result.agentName}</h3>
           <ResultFacts key={result.id} result={result} request={request} />
         </div>
-        <ScorecardRing percent={percentOf(sc)} tone={outcome.tone} />
         <button type="button" className="view-result-button" onClick={() => onCompare(result)}>
           <span>View result</span>
           <i>→</i>
         </button>
       </div>
 
-      <div className="scm-card-grid">
-        <section className="scm-card-block" aria-label="Scorecard">
-          <span className="scm-card-label">Scorecard</span>
-          {failed.length || sc.critical?.failed ? (
-            <div className="scm-chips">
-              {(sc.critical?.items || []).filter((item) => item.failed).map((item) => <Chip key={item.key} tone="risk" strong>{item.name}</Chip>)}
-              {failed.slice(0, 3).map((cluster) => <Chip key={cluster.key} tone="risk">{cluster.name}</Chip>)}
-              {failed.length > 3 ? <Chip tone="none">+{failed.length - 3} more</Chip> : null}
-            </div>
-          ) : (
-            <p className="scm-card-quiet">Every metric met</p>
-          )}
-        </section>
+      {reasons.length ? (
+        <ul className="scm-c3-why" aria-label="Why marks were lost">
+          {reasons.map((row) => (
+            <li key={row.key} className={row.critical ? 'critical' : ''}>
+              <span className="scm-c3-x" aria-hidden="true">✕</span>
+              <div>
+                <b>{row.name}</b>
+                <p>{row.reason}</p>
+              </div>
+              {row.points ? <em>{row.points}</em> : null}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="scm-c3-ok"><span aria-hidden="true">✓</span> Every metric met</p>
+      )}
 
-        <section className="scm-card-block" aria-label="Speed">
-          <span className="scm-card-label">Speed</span>
-          {metrics.length ? (
+      {manual.length ? <p className="scm-c3-manual"><b>Manual review:</b> {manual.join(' ')}</p> : null}
+
+      <div className="scm-c3-foot">
+        {metrics.length ? (
+          <div className="scm-c3-speed" aria-label="Speed">
+            <span className="scm-card-label">Speed</span>
             <div className="scm-speed-row">
               {metrics.map((metric) => {
                 const status = metricStatusInfo(metric.status);
@@ -848,14 +886,11 @@ export function ScorecardResultCard({ result, onCompare, conversationLine, reque
                 );
               })}
             </div>
-          ) : (
-            <p className="scm-card-quiet">Not measured</p>
-          )}
-        </section>
-
-        <section className="scm-card-block" aria-label="For managers">
-          <span className="scm-card-label">For managers</span>
-          {shown.length ? (
+          </div>
+        ) : null}
+        {shown.length ? (
+          <div className="scm-c3-mgr" aria-label="For managers">
+            <span className="scm-card-label">For managers · no marks deducted</span>
             <ul className="scm-card-att">
               {shown.map((item) => (
                 <li key={item.key} className={`scm-att-${item.type}`} title={item.reason}>
@@ -868,10 +903,8 @@ export function ScorecardResultCard({ result, onCompare, conversationLine, reque
               ))}
               {attention.length > shown.length ? <li className="scm-card-more">+{attention.length - shown.length} more in the full result</li> : null}
             </ul>
-          ) : (
-            <p className="scm-card-quiet">Nothing to review</p>
-          )}
-        </section>
+          </div>
+        ) : null}
       </div>
     </article>
   );
