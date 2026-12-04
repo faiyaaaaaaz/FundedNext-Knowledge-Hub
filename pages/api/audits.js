@@ -491,7 +491,7 @@ async function processNext(access, sb, jobId) {
   if (meta.mode === 'sample' && meta.selection && !meta.selection.completed && !queue.length && Number(meta.selection.checked || 0) < Number(meta.selection.available || 0)) {
     const keys = await getKeys();
     const selection = { ...meta.selection, candidates: Array.isArray(meta.selection.candidates) ? meta.selection.candidates : [], eligible: Array.isArray(meta.selection.eligible) ? meta.selection.eligible : [] };
-    const start = Number(selection.checked || 0); const slice = selection.candidates.slice(start, start + 8);
+    const start = Number(selection.checked || 0); const slice = selection.candidates.slice(start, start + 20);
     row = await updateJob(sb, row, { status: 'running', stage: `Checking eligible conversations · ${start}/${selection.available}`, currentConversationId: null, error: '' });
     const [admins, level2AgentIds, fetched] = await Promise.all([fetchIntercomAdmins(keys.intercomToken), getAuditLevel2Config(sb), Promise.allSettled(slice.map((candidate) => fetchConversation(keys.intercomToken, candidate.id)))]);
     fetched.forEach((result, index) => {
