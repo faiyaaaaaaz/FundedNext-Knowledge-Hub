@@ -721,6 +721,14 @@ async function processNext(access, sb, jobId) {
       row = await updateJob(sb, row, { queue, status: 'running', stage: `Waiting to retry conversation ${item.id}`, error: error.message, currentConversationId: item.id, processingIndex: null, processingConversationId: null, processingClaim: null, processingClaimAt: null, allowParallelNext: false });
       return { job: publicJob(row), results: prefetched, retryAfterMs: 3000, retrying: true };
     }
+    // A failed chat is never final on the first pass: it goes to the back of the queue and is audited again once the rest are done.
+    const rounds = Number(item.rounds || 0);
+    if (rounds < 2) {
+      const rest = queue.filter((_, position) => position !== index);
+      rest.push({ ...item, attempts: 0, rounds: rounds + 1 });
+      row = await updateJob(sb, row, { queue: rest, status: 'running', stage: `Conversation ${item.id} will be audited again after the others`, error: error.message, currentConversationId: null, processingIndex: null, processingConversationId: null, processingClaim: null, processingClaimAt: null, allowParallelNext: false });
+      return { job: publicJob(row), results: prefetched, retryAfterMs: rest.length === 1 ? 15000 : 1500, retrying: true };
+    }
     const routeAttempts = Array.isArray(error.attempts) ? error.attempts : [];
     const routeSummary = routeAttempts.length ? ` ${routeAttempts.length} provider routes were attempted; details are saved for diagnosis.` : '';
     await insertResult(sb, access, { jobId: String(jobId), status: 'failed', conversationId: String(item.id), error: `${error.message}${routeSummary}`, routeAttempts, rubricVersion: AUDIT_RUBRIC_VERSION }, false);
@@ -744,7 +752,7 @@ export default async function handler(req, res) {
     if (!access.external && !canManageAudits(access)) { const sendJson = res.json.bind(res); res.json = (payload) => sendJson(hideJobCreator(payload)); }
     if (access.external) {
       const required = action === 'health' || action === 'bootstrap' ? 'diagnostics:read'
-        : ['create-job','process-next','pause-job','resume-job','cancel-job','refresh-query-timing'].includes(action) ? 'audit:run'
+        : ['create-job','process-next','pause-job','resume-job','cancel-job','retry-conversation','refresh-query-timing'].includes(action) ? 'audit:run'
           : action === 'conversation-view' ? 'transcripts:read-redacted' : 'audit:read';
       if (!hasExternalScope(access, required)) return res.status(403).json({ error: `Developer API key lacks the ${required} permission.` });
     }
@@ -1016,6 +1024,20 @@ export default async function handler(req, res) {
       const row = await loadJob(sb, body.jobId);
       if (row.metadata?.status === 'cancelled') throw new Error('A cancelled audit cannot be resumed. Start a new audit instead.');
       return res.json({ job: publicJob(await updateJob(sb, row, { pauseRequested: false, cancelRequested: false, status: 'queued', stage: 'Resume confirmed — preparing the next conversation', error: '' })) });
+    }
+    if (action === 'retry-conversation') {
+      requireRunner(permission, access);
+      const row = await loadJob(sb, body.jobId);
+      const conversationId = String(body.conversationId || '');
+      const failedRows = checked(await sb.from('activity_logs').select('id,metadata').eq('event_type', 'conversation_audit_result').contains('metadata', { jobId: String(body.jobId), conversationId, status: 'failed' }).limit(20), 'Could not find the failed audit');
+      if (!failedRows?.length) throw new Error('This conversation has no failed audit to retry.');
+      const queue = Array.isArray(row.metadata?.queue) ? row.metadata.queue : [];
+      const entry = queue.find((item) => String(item.id) === conversationId);
+      if (!entry) throw new Error('This conversation is not part of the batch.');
+      for (const failedRow of failedRows) await sb.from('activity_logs').delete().eq('id', failedRow.id);
+      const rest = queue.filter((item) => String(item.id) !== conversationId); rest.push({ ...entry, attempts: 0, rounds: 0 });
+      const updated = await updateJob(sb, row, { queue: rest, processed: rest.length - 1, failed: Math.max(0, Number(row.metadata?.failed || 0) - failedRows.length), status: 'queued', pauseRequested: false, cancelRequested: false, stage: `Retrying conversation ${conversationId} in this batch`, error: '', currentConversationId: null, processingIndex: null, processingConversationId: null, processingClaim: null, processingClaimAt: null });
+      return res.json({ job: publicJob(updated) });
     }
     if (action === 'cancel-job') {
       requireRunner(permission, access);

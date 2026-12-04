@@ -2399,16 +2399,16 @@ export default function Audits() {
   async function retryConversation(conversationId) {
     if (!conversationId || running) return;
     setError('');
-    setNotice('Retrying this conversation in a fresh audit batch…');
+    setNotice('Retrying this conversation inside its original batch…');
     setRunning(true);
     stopRef.current = false;
-    setCurrentJob(null);
-    setResults([]);
     setView('results');
     try {
-      const result = await request('create-job', { scorecard: true, conversationIds: String(conversationId) });
+      const jobId = currentJob?.id;
+      if (!jobId) throw new Error('Open the batch this conversation belongs to, then retry.');
+      const result = await request('retry-conversation', { jobId, conversationId: String(conversationId) });
       setCurrentJob(result.job);
-      setResults([]);
+      setResults((current) => current.filter((item) => !(String(item.conversationId) === String(conversationId) && item.status === 'failed')));
       setView('results');
       await runQueue(result.job.id);
       await bootstrap(session, false, { historyOnly: true });
