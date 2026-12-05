@@ -46,6 +46,8 @@ export function Donut({ segments, centerValue, centerLabel, ariaLabel, size = 17
               strokeDasharray={`${Math.max(0, length - gap)} ${circumference - Math.max(0, length - gap)}`}
               strokeDashoffset={-offset}
               transform={`rotate(-90 ${size / 2} ${size / 2})`}
+              className={item.onClick ? 'sx-hit' : undefined}
+              onClick={item.onClick}
             >
               <title>{`${item.label}: ${num(item.value)} (${fmt((num(item.value) / total) * 100, '%')})`}</title>
             </circle>
@@ -59,10 +61,21 @@ export function Donut({ segments, centerValue, centerLabel, ariaLabel, size = 17
       <ul className="scv-donut-legend">
         {items.map((item) => (
           <li key={item.key}>
-            <i style={{ background: item.color }} aria-hidden="true" />
-            <span>{item.label}</span>
-            <b>{num(item.value)}</b>
-            <small>{fmt((num(item.value) / total) * 100, '%')}</small>
+            {item.onClick ? (
+              <button type="button" className="sx-legend-btn" onClick={item.onClick} aria-label={`${item.label}: ${num(item.value)}. Show conversations`}>
+                <i style={{ background: item.color }} aria-hidden="true" />
+                <span>{item.label}</span>
+                <b>{num(item.value)}</b>
+                <small>{fmt((num(item.value) / total) * 100, '%')}</small>
+              </button>
+            ) : (
+              <>
+                <i style={{ background: item.color }} aria-hidden="true" />
+                <span>{item.label}</span>
+                <b>{num(item.value)}</b>
+                <small>{fmt((num(item.value) / total) * 100, '%')}</small>
+              </>
+            )}
           </li>
         ))}
       </ul>
