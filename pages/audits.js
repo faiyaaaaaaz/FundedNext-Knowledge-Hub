@@ -32,6 +32,12 @@ function formatDate(value) {
   );
 }
 
+function batchTone(value, pass = 75) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 'none';
+  return n >= 90 ? 'good' : n >= pass ? 'warn' : 'bad';
+}
+
 function auditAgentLabel(job, results = []) {
   const names = [
     ...new Set(
@@ -2163,6 +2169,7 @@ export default function Audits() {
   const [resultFilter, setResultFilter] = useState('all');
   useEffect(() => { setResultFilter('all'); }, [currentJob?.id]);
   const [historyAttention, setHistoryAttention] = useState('all');
+  const [historyQuery, setHistoryQuery] = useState('');
   const [historyFilter, setHistoryFilter] = useState('scorecard');
   const stopRef = useRef(false);
   const processingRef = useRef(false);
@@ -2219,6 +2226,8 @@ export default function Audits() {
   useEffect(() => {
     const token = localStorage.getItem('appSession') || '';
     setSession(token);
+    // A link opened in its own tab shows its section at once instead of flashing Audit control.
+    try { const wantedNow = new URLSearchParams(window.location.search).get('view') || ''; if (/^[a-z0-9-]{3,40}$/.test(wantedNow) && wantedNow !== 'undefined') setViewState(wantedNow); } catch { /* the address is optional */ }
     if (!token) {
       setLoading(false);
       return;
@@ -2310,7 +2319,7 @@ export default function Audits() {
       if (/^[a-z0-9-]{3,40}$/.test(wanted) && wanted !== 'undefined') setViewState(wanted);
       else if (result.access?.permission === 'self') setViewState('history');
       const active = (result.jobs || []).find((job) => ['queued', 'running', 'paused'].includes(job.status));
-      if (active && result.access?.canRun) await loadJob(active.id, token);
+      if (active && result.access?.canRun) await loadJob(active.id, token, { keepView: /^[a-z0-9-]{3,40}$/.test(wanted) && wanted !== 'undefined' });
       if (result.access?.canRun) checkHealth(token);
       else
         setHealth({
@@ -2343,7 +2352,7 @@ export default function Audits() {
     }
   }
 
-  async function loadJob(id, token = session) {
+  async function loadJob(id, token = session, { keepView = false } = {}) {
     setError('');
     try {
       const response = await fetch(`/api/audits?action=job&visit=1&id=${encodeURIComponent(id)}`, { headers: { 'x-app-session': token } });
@@ -2351,7 +2360,7 @@ export default function Audits() {
       if (!response.ok) throw new Error(result.error || 'Could not load this audit.');
       setCurrentJob(result.job);
       setResults(result.results || []);
-      setView('results');
+      if (!keepView) setView('results');
       if (['queued', 'running'].includes(result.job.status) && !result.job.pauseRequested) runQueue(result.job.id, token);
     } catch (err) {
       setError(err.message);
@@ -2932,7 +2941,9 @@ export default function Audits() {
     return key === 'critical' ? Number(s.criticalFailures || 0) : key === 'flag' ? Number(s.flagged || 0) : key === 'risk' ? Number(s.risky || 0) : key === 'manual' ? Number(s.manualReview || 0) : 1;
   };
   const scorecardJobs = (data?.jobs || []).filter((job) => historyJobMatches(job, historyFilter));
-  const historyJobs = historyFilter === 'scorecard' && historyAttention !== 'all' ? scorecardJobs.filter((job) => historyAttentionCount(job, historyAttention) > 0) : scorecardJobs;
+  const historyNeedle = historyQuery.trim().toLowerCase().replace(/^#/, '');
+  const historyJobs = (historyFilter === 'scorecard' && historyAttention !== 'all' ? scorecardJobs.filter((job) => historyAttentionCount(job, historyAttention) > 0) : scorecardJobs)
+    .filter((job) => !historyNeedle || [job.id, auditAgentLabel(job), ...(job.agentNames || []), job.runnerName, job.runnerEmail].some((part) => String(part || '').toLowerCase().includes(historyNeedle)));
   const progress = currentJob?.total ? Math.round((currentJob.processed / currentJob.total) * 100) : 0;
   const avg = (key) =>
     completedResults.length
@@ -3620,6 +3631,10 @@ export default function Audits() {
                     )}
                   </div>
                 </div>
+                <div className="hx-search">
+                  <input type="search" value={historyQuery} onChange={(event) => { setHistoryQuery(event.target.value); setSelectedHistoryJobs([]); }} placeholder="Search batches by agent name, batch number or who ran it" aria-label="Search audit batches" autoComplete="off" />
+                  {historyQuery && <small>{historyJobs.length} of {scorecardJobs.length} batches</small>}
+                </div>
                 <div className="scm-history-filter">
                   <label>
                     <span>Show</span>
@@ -3682,11 +3697,8 @@ export default function Audits() {
                     const active = ['queued', 'running', 'paused'].includes(job.status);
                     const selected = selectedHistoryJobs.includes(String(job.id));
                     return (
-                      <article key={job.id} className={`history-row ${selected ? 'selected' : ''}`}>
-                        <label
-                          className="history-select"
-                          title={active ? 'Cancel or complete this audit before deleting it' : `Select audit ${job.id}`}
-                        >
+                      <article key={job.id} className={`hx-card ${selected ? 'selected' : ''} ${active ? 'is-active' : ''}`}>
+                        <label className="hx-select" title={active ? 'Cancel or complete this audit before deleting it' : `Select audit ${job.id}`}>
                           <input
                             type="checkbox"
                             disabled={active || !data?.access?.canManage}
@@ -3700,77 +3712,48 @@ export default function Audits() {
                             }
                           />
                         </label>
-                        <button className="history-open" onClick={() => loadJob(job.id)}>
-                          <span className={`history-state ${job.status}`}>{job.status}</span>
-                          <span className="history-identity">
-                            <b>
-                              {auditAgentLabel(job)} · Audit #{job.id}
-                            </b>
-                            <small>{formatDate(job.createdAt)} · Structured result data only</small>
-                            <BatchRunner job={job} />
+                        <button type="button" className="hx-open" onClick={() => loadJob(job.id)}>
+                          <span className="hx-top">
+                            <span className={`history-state ${job.status}`}>{job.status}</span>
+                            <span className="hx-title"><b>{auditAgentLabel(job)}</b><small>Audit #{job.id}</small></span>
+                            <span className="hx-when">{formatDate(job.createdAt)}</span>
+                            <span className="hx-count"><b>{job.processed}/{job.total}</b><small>{job.evaluations} evaluations</small></span>
+                            <i className="hx-arrow" aria-hidden="true">→</i>
                           </span>
-                          {job.scorecard === true && job.scoreSummary?.scorecard && (
-                            <span className="history-scores scm-history-scores" aria-label="Scorecard summary">
-                              <b className="final" title="Average score">
-                                Avg {job.scoreSummary.avgScore ?? '—'}%
-                              </b>
-                              <b className="quality" title="Pass rate">
-                                Pass {job.scoreSummary.passRate ?? '—'}%
-                              </b>
-                              <b className="process" title="Critical failures">
-                                Critical {job.scoreSummary.criticalFailures ?? 0}
-                              </b>
-                              <b className="efficiency" title="Results that need a manual review">
-                                Manual {job.scoreSummary.manualReview ?? 0}
-                              </b>
-                              <b className="scm-count-flag" title="Conversations with a manager flag">
-                                <FlagIcon /> {job.scoreSummary.flagged ?? 0}
-                              </b>
-                              <b className="scm-count-risk" title="Conversations with an ART or AHT risk (no marks deducted)">
-                                <RiskIcon /> {job.scoreSummary.risky ?? 0}
-                              </b>
+                          <BatchRunner job={job} />
+                          {job.scorecard === true && job.scoreSummary?.scorecard ? (
+                            <span className="hx-stats" aria-label="Scorecard summary">
+                              <span className={`hx-stat hx-lead hx-${batchTone(job.scoreSummary.avgScore)}`} title="Average score"><small>Average</small><b>{job.scoreSummary.avgScore ?? '—'}%</b></span>
+                              <span className={`hx-stat hx-${batchTone(job.scoreSummary.passRate, 50)}`} title="Pass rate"><small>Pass rate</small><b>{job.scoreSummary.passRate ?? '—'}%</b></span>
+                              <span className={`hx-stat ${job.scoreSummary.criticalFailures ? 'hx-bad' : 'hx-good'}`} title="Critical failures"><small>Critical</small><b>{job.scoreSummary.criticalFailures ?? 0}</b></span>
+                              <span className={`hx-stat ${job.scoreSummary.manualReview ? 'hx-warn' : ''}`} title="Results that need a manual review"><small>Manual</small><b>{job.scoreSummary.manualReview ?? 0}</b></span>
+                              <span className={`hx-stat ${job.scoreSummary.flagged ? 'hx-flag' : ''}`} title="Conversations with a manager flag"><small><FlagIcon /> Flags</small><b>{job.scoreSummary.flagged ?? 0}</b></span>
+                              <span className={`hx-stat ${job.scoreSummary.risky ? 'hx-warn' : ''}`} title="Conversations with an ART or AHT risk (no marks deducted)"><small><RiskIcon /> Risks</small><b>{job.scoreSummary.risky ?? 0}</b></span>
+                              {(job.scoreSummary.frt != null || job.scoreSummary.art != null || job.scoreSummary.aht != null) && (
+                                <>
+                                  <span className="hx-divider" aria-hidden="true" />
+                                  <span className="hx-stat hx-time" title="Average first response time"><small>FRT</small><b>{secondsText(job.scoreSummary.frt)}</b></span>
+                                  <span className="hx-stat hx-time" title="Average response time"><small>ART</small><b>{secondsText(job.scoreSummary.art)}</b></span>
+                                  <span className="hx-stat hx-time" title="Average handling time"><small>AHT</small><b>{secondsText(job.scoreSummary.aht)}</b></span>
+                                </>
+                              )}
                             </span>
-                          )}
-                          {job.scoreSummary && !job.scoreSummary.scorecard && (
-                            <span className="history-scores">
-                              <b className="quality">Q {job.scoreSummary.quality}</b>
-                              <b className="efficiency">E {job.scoreSummary.efficiency}</b>
-                              <b className="process">P {job.scoreSummary.process}</b>
-                              <b className="final">Final {job.scoreSummary.final}</b>
+                          ) : job.scoreSummary ? (
+                            <span className="hx-stats" aria-label="Old metrics summary">
+                              <span className="hx-stat"><small>Quality</small><b>{job.scoreSummary.quality}</b></span>
+                              <span className="hx-stat"><small>Efficiency</small><b>{job.scoreSummary.efficiency}</b></span>
+                              <span className="hx-stat"><small>Process</small><b>{job.scoreSummary.process}</b></span>
+                              <span className="hx-stat hx-lead"><small>Final</small><b>{job.scoreSummary.final}</b></span>
+                              {job.timingSummary && (
+                                <>
+                                  <span className="hx-divider" aria-hidden="true" />
+                                  <span className="hx-stat hx-time"><small>FRT</small><b>{secondsText(job.timingSummary.frt)}</b></span>
+                                  <span className="hx-stat hx-time"><small>ART</small><b>{secondsText(job.timingSummary.art)}</b></span>
+                                  <span className="hx-stat hx-time"><small>AHT</small><b>{secondsText(job.timingSummary.aht)}</b></span>
+                                </>
+                              )}
                             </span>
-                          )}
-                          {job.scorecard === true && job.scoreSummary?.scorecard && (job.scoreSummary.frt != null || job.scoreSummary.art != null || job.scoreSummary.aht != null) && (
-                            <span className="history-timing">
-                              <b title="Average first response time"><small>FRT</small>{secondsText(job.scoreSummary.frt)}</b>
-                              <b title="Average response time"><small>ART</small>{secondsText(job.scoreSummary.art)}</b>
-                              <b title="Average handling time"><small>AHT</small>{secondsText(job.scoreSummary.aht)}</b>
-                            </span>
-                          )}
-                          {job.timingSummary && (
-                            <span className="history-timing">
-                              <b title="Average first response time">
-                                <small>FRT</small>
-                                {secondsText(job.timingSummary.frt)}
-                              </b>
-                              <b title="Average response time">
-                                <small>ART</small>
-                                {secondsText(job.timingSummary.art)}
-                              </b>
-                              <b title="Average handling time">
-                                <small>AHT</small>
-                                {secondsText(job.timingSummary.aht)}
-                              </b>
-                            </span>
-                          )}
-                          <span className="history-count">
-                            <b>
-                              {job.processed}/{job.total}
-                            </b>
-                            <small>{job.evaluations} evaluations</small>
-                          </span>
-                          <i className="history-arrow" aria-hidden="true">
-                            →
-                          </i>
+                          ) : null}
                         </button>
                       </article>
                     );
