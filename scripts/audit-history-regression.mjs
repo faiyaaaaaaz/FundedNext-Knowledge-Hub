@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const [auditApi, auditPage, auditCss, activityApi, adminPage, releaseEntry] = await Promise.all([

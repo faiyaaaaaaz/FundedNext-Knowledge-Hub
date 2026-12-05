@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChartCard, Donut, TONE_COLOR } from './ScoreCharts';
 import { ActiveFilters, AgentFilter } from './ScoreFilters';
@@ -8,7 +8,7 @@ import {
   healthTone, intercomHref, kpiTiles, metricLabel, nextSort, outcomeInfo, sortAgents, targetText, toneWord, topCauses, trendGeometry, trendSummary,
 } from './scoreHelpers.mjs';
 
-const GLYPH = { good: 'âœ“', warn: '!', bad: 'âœ•', none: '' };
+const GLYPH = { good: '✓', warn: '!', bad: '✕', none: '' };
 const L2_TABS = [{ track: 'email', label: 'Email' }, { track: 'pstf', label: 'PSTF' }];
 
 // ---------------------------------------------------------------------------
@@ -73,9 +73,9 @@ function ConversationMatches({ id, request, onOpen }) {
     finally { if (live.current) setOpening(false); }
   }
   if (error) return <InlineError message={error} onRetry={() => { setError(''); setItems(null); setAttempt(n => n + 1); }} />;
-  if (!items?.length) return <p role="status">{items ? 'No saved result found.' : 'Searchingâ€¦'}</p>;
+  if (!items?.length) return <p role="status">{items ? 'No saved result found.' : 'Searching…'}</p>;
   return <ul>{items.map(item => <li key={item.id}><button type="button" disabled={opening} onClick={() => open(item.id)}>
-    <strong>{item.conversationId || id}</strong><span>{item.agentName}{Number.isFinite(item.total) ? ` Â· ${Math.round(item.total * 1000) / 10}%` : ''} Â· {new Date(item.createdAt).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' })} Dhaka</span><b aria-hidden="true">â†’</b>
+    <strong>{item.conversationId || id}</strong><span>{item.agentName}{Number.isFinite(item.total) ? ` · ${Math.round(item.total * 1000) / 10}%` : ''} · {new Date(item.createdAt).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' })} Dhaka</span><b aria-hidden="true">→</b>
   </button></li>)}</ul>;
 }
 
@@ -94,7 +94,7 @@ function FilterBar({ level, filters, DateFilter }) {
   const { from, to, setRange, source, setSource, track, setTrack, agentIds, setAgentIds, agentOptions } = filters;
   const defaultFrom = dhakaToday(-29); const defaultTo = dhakaToday();
   const chips = [
-    ...(agentIds.length ? [{ key: 'agents', label: `${agentIds.length} agent${agentIds.length === 1 ? '' : 's'}: ${agentIds.map((id) => agentOptions.find((item) => String(item.agentId) === String(id))?.agentName).filter(Boolean).slice(0, 3).join(', ')}${agentIds.length > 3 ? 'â€¦' : ''}`, onRemove: () => setAgentIds([]) }] : []),
+    ...(agentIds.length ? [{ key: 'agents', label: `${agentIds.length} agent${agentIds.length === 1 ? '' : 's'}: ${agentIds.map((id) => agentOptions.find((item) => String(item.agentId) === String(id))?.agentName).filter(Boolean).slice(0, 3).join(', ')}${agentIds.length > 3 ? '…' : ''}`, onRemove: () => setAgentIds([]) }] : []),
     ...(from !== defaultFrom || to !== defaultTo ? [{ key: 'dates', label: `Conversations from ${from} to ${to}`, onRemove: () => setRange(defaultFrom, defaultTo) }] : []),
   ];
   const tabs = level === 'L2' && source === 'scorecard' ? L2_TABS : null;
@@ -175,7 +175,7 @@ function Kpis({ overview, previous, open }) {
     <div className="scv-kpis">
       {kpiTiles(overview, previous).map((tile) => (
         <div key={tile.key} className="scv-kpi">
-          {tile.value === 'n/a' ? <span className="scv-kpi-label">{tile.label}</span> : <button type="button" className="scv-card-action scv-kpi-label" onClick={() => open(tile.label, 'total', false, tile.key)}>{tile.label}<small className="scv-open-hint">View conversations â†—</small></button>}
+          {tile.value === 'n/a' ? <span className="scv-kpi-label">{tile.label}</span> : <button type="button" className="scv-card-action scv-kpi-label" onClick={() => open(tile.label, 'total', false, tile.key)}>{tile.label}<small className="scv-open-hint">View conversations ↗</small></button>}
           <strong>{tile.value}</strong>
           <span className={`scv-delta ${tile.change.tone}`} aria-label={tile.change.label}>
             {tile.change.arrow && <i aria-hidden="true">{tile.change.arrow}</i>}
@@ -332,7 +332,7 @@ function AgentsTable({ group, source, onOpen }) {
   const sortable = (key, label, className = '') => (
     <th key={key} scope="col" className={className} aria-sort={sort?.key === key ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
       <button type="button" className="scv-sort" onClick={() => setSort((current) => nextSort(current, key))}>
-        {label}<i aria-hidden="true">{sort?.key === key ? (sort.dir === 'asc' ? 'â†‘' : 'â†“') : 'â†•'}</i>
+        {label}<i aria-hidden="true">{sort?.key === key ? (sort.dir === 'asc' ? '↑' : '↓') : '↕'}</i>
       </button>
     </th>
   );
@@ -355,7 +355,7 @@ function AgentsTable({ group, source, onOpen }) {
         <tbody>
           {agents.map((agent) => (
             <tr key={agent.agentId}>
-              <th scope="row" className="sticky"><button className="scv-agent-link" onClick={() => open(agent, 'total')}>{agent.agentName}<small>View reviews â†’</small></button></th>
+              <th scope="row" className="sticky"><button className="scv-agent-link" onClick={() => open(agent, 'total')}>{agent.agentName}<small>View reviews →</small></button></th>
               <td className="num">{formatNumber(agent.evaluated)}</td>
               <td className="num"><ScoreChip value={agent.avgScore} tone={healthTone(agent.avgScore)} label={`${agent.agentName} total score`} onClick={() => open(agent, 'total')} /></td>
               {showClusters && clusters.map((def) => {
@@ -377,7 +377,7 @@ function AgentsTable({ group, source, onOpen }) {
                       <span className="scv-chip-row">
                         {failed.map((item) => (
                           <button key={item.key} type="button" className="scv-chip bad" title={item.name} aria-label={`${agent.agentName}, ${item.name}: ${item.failed} failed. Show conversations`} onClick={() => open(agent, item.key, true)}>
-                            <i aria-hidden="true">âœ•</i>{item.name.length > 22 ? `${item.name.slice(0, 20)}...` : item.name} {item.failed}
+                            <i aria-hidden="true">✕</i>{item.name.length > 22 ? `${item.name.slice(0, 20)}...` : item.name} {item.failed}
                           </button>
                         ))}
                       </span>
@@ -427,7 +427,7 @@ function metricLine(item, metric, track) {
     return <span>Measured <b>{item.metricScore === null || item.metricScore === undefined ? 'n/a' : formatDuration(item.metricScore)}</b> against a target of <b>{targetText(target)}</b></span>;
   }
   if (item.metricMax !== null && item.metricMax !== undefined) return <span>Score <b>{item.metricScore} of {item.metricMax} points</b> <Chip tone={item.metricFailed ? 'bad' : 'good'}>{item.metricFailed ? 'Failed' : 'Met'}</Chip></span>;
-  return <span>This check <Chip tone={item.metricFailed ? 'bad' : 'good'}>{item.metricFailed ? 'Failed' : 'Clear'}</Chip></span>;
+  return <span>Critical check{item.criticalName ? <> · <b>{item.criticalName}</b></> : null} <Chip tone={item.metricFailed ? 'bad' : 'good'}>{item.metricFailed ? 'Failed' : 'Clear'}</Chip></span>;
 }
 
 function whyListed(item, metric) {
@@ -442,7 +442,8 @@ function whyListed(item, metric) {
   if (!item.metricFailed) return '';
   const causes = (item.markedRootCauses || []).slice(0, 3);
   if (metric === 'total') return item.outcome === 'critical_fail' || item.criticalFailed ? 'A critical check failed, so the score is 0%.' : causes.length ? `Marks lost for: ${causes.join(', ')}.` : 'Below the pass mark.';
-  return causes.length ? `Marks lost for: ${causes.join(', ')}.` : 'This check failed.';
+  if (item.criticalName) return 'A failed critical check sets the whole conversation score to 0%. Open the conversation to see the evidence.';
+  return causes.length ? `Marks lost for: ${causes.join(', ')}.` : 'Marks were lost on this metric. Open the conversation to see why.';
 }
 
 export function ConversationRow({ item, metric, track, busy, onOpen }) {
@@ -456,7 +457,7 @@ export function ConversationRow({ item, metric, track, busy, onOpen }) {
         <span className="dr-score"><b>{scoreText}</b><Chip tone={outcome.tone}>{outcome.label}</Chip></span>
         <span className="dr-body">
           <span className="dr-ids"><code>{item.conversationId}</code><strong>{item.agentName}</strong></span>
-          <span className="dr-dates">Conversation {dhakaDate(item.conversationDate)}<i aria-hidden="true">Â·</i>Audited {dhakaDate(item.auditedAt)}{item.agentMessageCount != null ? <><i aria-hidden="true">Â·</i>{item.agentMessageCount} agent messages</> : null}</span>
+          <span className="dr-dates">Conversation {dhakaDate(item.conversationDate)}<i aria-hidden="true">·</i>Audited {dhakaDate(item.auditedAt)}{item.agentMessageCount != null ? <><i aria-hidden="true">·</i>{item.agentMessageCount} agent messages</> : null}</span>
           <span className="dr-metric">{metricLine(item, metric, track)}</span>
           {why ? <span className={`dr-why ${item.metricFailed || /Missed/.test(why) ? 'bad' : ''}`}>{why}</span> : null}
           {(timing.length > 0 || item.manualReview) && (
@@ -466,9 +467,9 @@ export function ConversationRow({ item, metric, track, busy, onOpen }) {
             </span>
           )}
         </span>
-        <span className="dr-go" aria-hidden="true">{busy ? 'â€¦' : 'â†’'}</span>
+        <span className="dr-go" aria-hidden="true">{busy ? '…' : '→'}</span>
       </button>
-      <a className="dr-link" href={intercomHref(item.conversationId)} target="_blank" rel="noopener noreferrer">Open in Intercom <span aria-hidden="true">â†—</span></a>
+      <a className="dr-link" href={intercomHref(item.conversationId)} target="_blank" rel="noopener noreferrer">Open in Intercom <span aria-hidden="true">↗</span></a>
     </li>
   );
 }
@@ -548,7 +549,7 @@ function ScoreDrawer({ target, level, from, to, source, agentIds, request, onOpe
               {target.week && <span className="dr-tag">Week of {target.week}</span>}
             </div>
           </div>
-          <button type="button" className="scv-close" onClick={dismiss} aria-label="Close" ref={closeButton}>Ã—</button>
+          <button type="button" className="scv-close" onClick={dismiss} aria-label="Close" ref={closeButton}>×</button>
         </header>
         <div className="dr-explain">
           <p>
