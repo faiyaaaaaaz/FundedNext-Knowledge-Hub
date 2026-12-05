@@ -1,13 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+﻿import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChartCard, Donut, TONE_COLOR } from './ScoreCharts';
+import { ActiveFilters, AgentFilter } from './ScoreFilters';
 import { AgentBoard, AgentInsights, CriticalTiles, EfficiencyGauges, InsightBand, MetricRows } from './ScoreDash';
 import {
   breachTone, buildInsights, clusterRows, dhakaDate, dhakaToday, efficiencyName, formatDuration, formatNumber, formatPercent,
   healthTone, intercomHref, kpiTiles, metricLabel, nextSort, outcomeInfo, sortAgents, targetText, toneWord, topCauses, trendGeometry, trendSummary,
 } from './scoreHelpers.mjs';
 
-const GLYPH = { good: '✓', warn: '!', bad: '✕', none: '' };
+const GLYPH = { good: 'âœ“', warn: '!', bad: 'âœ•', none: '' };
 const L2_TABS = [{ track: 'email', label: 'Email' }, { track: 'pstf', label: 'PSTF' }];
 
 // ---------------------------------------------------------------------------
@@ -72,9 +73,9 @@ function ConversationMatches({ id, request, onOpen }) {
     finally { if (live.current) setOpening(false); }
   }
   if (error) return <InlineError message={error} onRetry={() => { setError(''); setItems(null); setAttempt(n => n + 1); }} />;
-  if (!items?.length) return <p role="status">{items ? 'No saved result found.' : 'Searching…'}</p>;
+  if (!items?.length) return <p role="status">{items ? 'No saved result found.' : 'Searchingâ€¦'}</p>;
   return <ul>{items.map(item => <li key={item.id}><button type="button" disabled={opening} onClick={() => open(item.id)}>
-    <strong>{item.conversationId || id}</strong><span>{item.agentName}{Number.isFinite(item.total) ? ` · ${Math.round(item.total * 1000) / 10}%` : ''} · {new Date(item.createdAt).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' })} Dhaka</span><b aria-hidden="true">→</b>
+    <strong>{item.conversationId || id}</strong><span>{item.agentName}{Number.isFinite(item.total) ? ` Â· ${Math.round(item.total * 1000) / 10}%` : ''} Â· {new Date(item.createdAt).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' })} Dhaka</span><b aria-hidden="true">â†’</b>
   </button></li>)}</ul>;
 }
 
@@ -82,11 +83,20 @@ function useScoreFilters(level) {
   const [range, setRange] = useState(() => ({ from: dhakaToday(-29), to: dhakaToday() }));
   const [source, setSource] = useState('scorecard');
   const [track, setTrack] = useState(level === 'L2' ? 'email' : 'live_chat');
-  return { ...range, setRange: (from, to) => setRange({ from, to }), source, setSource, track, setTrack };
+  const [agentIds, setAgentIds] = useState([]);
+  const [agentOptions, setAgentOptions] = useState([]);
+  // Keep the last known list so the picker stays usable while new numbers load.
+  const remember = (list) => { if (Array.isArray(list) && list.length) setAgentOptions((current) => (JSON.stringify(current) === JSON.stringify(list) ? current : list)); };
+  return { ...range, setRange: (from, to) => setRange({ from, to }), source, setSource, track, setTrack, agentIds, setAgentIds, agentOptions, remember };
 }
 
 function FilterBar({ level, filters, DateFilter }) {
-  const { from, to, setRange, source, setSource, track, setTrack } = filters;
+  const { from, to, setRange, source, setSource, track, setTrack, agentIds, setAgentIds, agentOptions } = filters;
+  const defaultFrom = dhakaToday(-29); const defaultTo = dhakaToday();
+  const chips = [
+    ...(agentIds.length ? [{ key: 'agents', label: `${agentIds.length} agent${agentIds.length === 1 ? '' : 's'}: ${agentIds.map((id) => agentOptions.find((item) => String(item.agentId) === String(id))?.agentName).filter(Boolean).slice(0, 3).join(', ')}${agentIds.length > 3 ? 'â€¦' : ''}`, onRemove: () => setAgentIds([]) }] : []),
+    ...(from !== defaultFrom || to !== defaultTo ? [{ key: 'dates', label: `Conversations from ${from} to ${to}`, onRemove: () => setRange(defaultFrom, defaultTo) }] : []),
+  ];
   const tabs = level === 'L2' && source === 'scorecard' ? L2_TABS : null;
   function onTabKey(event, index) {
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
@@ -97,6 +107,7 @@ function FilterBar({ level, filters, DateFilter }) {
     if (node) node.focus();
   }
   return (
+    <>
     <div className="scv-filters">
       <div className="scv-filter-field">
         {DateFilter ? (
@@ -107,6 +118,9 @@ function FilterBar({ level, filters, DateFilter }) {
             <label><span>To</span><input type="date" value={to} min={from} onChange={(event) => event.target.value && setRange(from, event.target.value)} /></label>
           </div>
         )}
+      </div>
+      <div className="scv-filter-field">
+        <AgentFilter options={agentOptions.map((item) => ({ id: item.agentId, name: item.agentName, count: item.count }))} value={agentIds} onChange={setAgentIds} />
       </div>
       <div className="scv-segment" role="group" aria-label="Evaluation source">
         <button type="button" aria-pressed={source === 'scorecard'} className={source === 'scorecard' ? 'active' : ''} onClick={() => setSource('scorecard')}>Scorecard</button>
@@ -120,6 +134,8 @@ function FilterBar({ level, filters, DateFilter }) {
         </div>
       )}
     </div>
+    <ActiveFilters chips={chips} onClearAll={() => { setAgentIds([]); setRange(defaultFrom, defaultTo); }} />
+    </>
   );
 }
 
@@ -159,7 +175,7 @@ function Kpis({ overview, previous, open }) {
     <div className="scv-kpis">
       {kpiTiles(overview, previous).map((tile) => (
         <div key={tile.key} className="scv-kpi">
-          {tile.value === 'n/a' ? <span className="scv-kpi-label">{tile.label}</span> : <button type="button" className="scv-card-action scv-kpi-label" onClick={() => open(tile.label, 'total', false, tile.key)}>{tile.label}<small className="scv-open-hint">View conversations ↗</small></button>}
+          {tile.value === 'n/a' ? <span className="scv-kpi-label">{tile.label}</span> : <button type="button" className="scv-card-action scv-kpi-label" onClick={() => open(tile.label, 'total', false, tile.key)}>{tile.label}<small className="scv-open-hint">View conversations â†—</small></button>}
           <strong>{tile.value}</strong>
           <span className={`scv-delta ${tile.change.tone}`} aria-label={tile.change.label}>
             {tile.change.arrow && <i aria-hidden="true">{tile.change.arrow}</i>}
@@ -261,7 +277,8 @@ function MetricTrack({ track, source, open }) {
 export function MetricScoresView({ level = 'L1', request, onOpenResult, DateFilter }) {
   const filters = useScoreFilters(level);
   const [drawer, setDrawer] = useState(null);
-  const query = useScoreQuery(request, 'score-overview', { level, from: filters.from, to: filters.to, source: filters.source });
+  const query = useScoreQuery(request, 'score-overview', { level, from: filters.from, to: filters.to, source: filters.source, agentIds: filters.agentIds });
+  useEffect(() => { filters.remember(query.data?.agentOptions); }, [query.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const track = pickTrack(query.data, filters.track, filters.source);
   return (
     <div className="scv-view" data-level={level}>
@@ -272,7 +289,7 @@ export function MetricScoresView({ level = 'L1', request, onOpenResult, DateFilt
             : track ? <MetricTrack track={track} source={filters.source} open={(label, metric = 'total', failedOnly = false, subset, week) => setDrawer({ label, metric, failedOnly, subset, week, allAgents: true, agentName: 'Conversations', track: track.track, trackLabel: track.trackLabel })} />
               : <p className="scv-empty">No scores in this period.</p>}
       </div>
-      {drawer && <ScoreDrawer target={drawer} level={level} from={filters.from} to={filters.to} source={filters.source} request={request} onOpenResult={onOpenResult} onClose={() => setDrawer(null)} />}
+      {drawer && <ScoreDrawer target={drawer} level={level} from={filters.from} to={filters.to} source={filters.source} agentIds={filters.agentIds} request={request} onOpenResult={onOpenResult} onClose={() => setDrawer(null)} />}
     </div>
   );
 }
@@ -315,7 +332,7 @@ function AgentsTable({ group, source, onOpen }) {
   const sortable = (key, label, className = '') => (
     <th key={key} scope="col" className={className} aria-sort={sort?.key === key ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
       <button type="button" className="scv-sort" onClick={() => setSort((current) => nextSort(current, key))}>
-        {label}<i aria-hidden="true">{sort?.key === key ? (sort.dir === 'asc' ? '↑' : '↓') : '↕'}</i>
+        {label}<i aria-hidden="true">{sort?.key === key ? (sort.dir === 'asc' ? 'â†‘' : 'â†“') : 'â†•'}</i>
       </button>
     </th>
   );
@@ -338,7 +355,7 @@ function AgentsTable({ group, source, onOpen }) {
         <tbody>
           {agents.map((agent) => (
             <tr key={agent.agentId}>
-              <th scope="row" className="sticky"><button className="scv-agent-link" onClick={() => open(agent, 'total')}>{agent.agentName}<small>View reviews →</small></button></th>
+              <th scope="row" className="sticky"><button className="scv-agent-link" onClick={() => open(agent, 'total')}>{agent.agentName}<small>View reviews â†’</small></button></th>
               <td className="num">{formatNumber(agent.evaluated)}</td>
               <td className="num"><ScoreChip value={agent.avgScore} tone={healthTone(agent.avgScore)} label={`${agent.agentName} total score`} onClick={() => open(agent, 'total')} /></td>
               {showClusters && clusters.map((def) => {
@@ -360,7 +377,7 @@ function AgentsTable({ group, source, onOpen }) {
                       <span className="scv-chip-row">
                         {failed.map((item) => (
                           <button key={item.key} type="button" className="scv-chip bad" title={item.name} aria-label={`${agent.agentName}, ${item.name}: ${item.failed} failed. Show conversations`} onClick={() => open(agent, item.key, true)}>
-                            <i aria-hidden="true">✕</i>{item.name.length > 22 ? `${item.name.slice(0, 20)}...` : item.name} {item.failed}
+                            <i aria-hidden="true">âœ•</i>{item.name.length > 22 ? `${item.name.slice(0, 20)}...` : item.name} {item.failed}
                           </button>
                         ))}
                       </span>
@@ -397,7 +414,7 @@ function AgentsTable({ group, source, onOpen }) {
 function efficiencyChip(item, track) {
   const tone = item.status === 'hit' ? 'good' : item.status === 'breach' ? 'bad' : 'none';
   const word = item.status === 'hit' ? 'met' : item.status === 'breach' ? 'breach' : 'not measured';
-  return <Chip key={item.key} tone={tone} title={`Target ${targetText(item.target)}`}>{efficiencyName(item.key, track, item.label).short} {item.value === null || item.value === undefined ? '' : `${formatDuration(item.value)} `}{word}</Chip>;
+  return <Chip key={item.key} tone={tone} title={item.key === 'aht' ? 'Average Handling Time' : `Target ${targetText(item.target)}`}>{efficiencyName(item.key, track, item.label).short} {item.value === null || item.value === undefined ? '' : `${formatDuration(item.value)} `}{word}</Chip>;
 }
 
 function metricLine(item, metric, track) {
@@ -405,6 +422,8 @@ function metricLine(item, metric, track) {
   if (metric === 'total') return <span>Total score <b>{formatPercent(item.total)}</b></span>;
   if (metric.startsWith('efficiency:')) {
     const target = (item.efficiency || []).find((entry) => entry.key === metric.slice(11))?.target;
+    // AHT allowances are never shown to readers, so agents cannot time themselves against them.
+    if (metric === 'efficiency:aht') return <span>Handling time <b>{item.metricScore === null || item.metricScore === undefined ? 'n/a' : formatDuration(item.metricScore)}</b></span>;
     return <span>Measured <b>{item.metricScore === null || item.metricScore === undefined ? 'n/a' : formatDuration(item.metricScore)}</b> against a target of <b>{targetText(target)}</b></span>;
   }
   if (item.metricMax !== null && item.metricMax !== undefined) return <span>Score <b>{item.metricScore} of {item.metricMax} points</b> <Chip tone={item.metricFailed ? 'bad' : 'good'}>{item.metricFailed ? 'Failed' : 'Met'}</Chip></span>;
@@ -417,6 +436,7 @@ function whyListed(item, metric) {
     const entry = (item.efficiency || []).find((e) => e.key === metric.slice(11));
     if (!entry) return '';
     const value = entry.value === null || entry.value === undefined ? 'not measured' : formatDuration(entry.value);
+    if (entry.key === 'aht') return entry.status === 'breach' ? 'Flagged: the client waited longer than they should have for an answer or for the conversation to be wrapped up.' : entry.status === 'hit' ? `Handling time ${value} was acceptable.` : 'Handling time could not be measured.';
     return `${entry.status === 'breach' ? 'Missed' : entry.status === 'hit' ? 'Met' : 'Not measured against'} the ${targetText(entry.target)} target: ${value}.`;
   }
   if (!item.metricFailed) return '';
@@ -425,7 +445,7 @@ function whyListed(item, metric) {
   return causes.length ? `Marks lost for: ${causes.join(', ')}.` : 'This check failed.';
 }
 
-function ConversationRow({ item, metric, track, busy, onOpen }) {
+export function ConversationRow({ item, metric, track, busy, onOpen }) {
   const outcome = outcomeInfo(item.outcome);
   const why = whyListed(item, metric);
   const scoreText = item.track === 'legacy' ? (Number.isFinite(item.metricScore) ? `${item.metricScore}/${item.metricMax}` : 'n/a') : formatPercent(item.total, 0);
@@ -436,7 +456,7 @@ function ConversationRow({ item, metric, track, busy, onOpen }) {
         <span className="dr-score"><b>{scoreText}</b><Chip tone={outcome.tone}>{outcome.label}</Chip></span>
         <span className="dr-body">
           <span className="dr-ids"><code>{item.conversationId}</code><strong>{item.agentName}</strong></span>
-          <span className="dr-dates">Conversation {dhakaDate(item.conversationDate)}<i aria-hidden="true">·</i>Audited {dhakaDate(item.auditedAt)}{item.agentMessageCount != null ? <><i aria-hidden="true">·</i>{item.agentMessageCount} agent messages</> : null}</span>
+          <span className="dr-dates">Conversation {dhakaDate(item.conversationDate)}<i aria-hidden="true">Â·</i>Audited {dhakaDate(item.auditedAt)}{item.agentMessageCount != null ? <><i aria-hidden="true">Â·</i>{item.agentMessageCount} agent messages</> : null}</span>
           <span className="dr-metric">{metricLine(item, metric, track)}</span>
           {why ? <span className={`dr-why ${item.metricFailed || /Missed/.test(why) ? 'bad' : ''}`}>{why}</span> : null}
           {(timing.length > 0 || item.manualReview) && (
@@ -446,13 +466,13 @@ function ConversationRow({ item, metric, track, busy, onOpen }) {
             </span>
           )}
         </span>
-        <span className="dr-go" aria-hidden="true">{busy ? '…' : '→'}</span>
+        <span className="dr-go" aria-hidden="true">{busy ? 'â€¦' : 'â†’'}</span>
       </button>
-      <a className="dr-link" href={intercomHref(item.conversationId)} target="_blank" rel="noopener noreferrer">Open in Intercom <span aria-hidden="true">↗</span></a>
+      <a className="dr-link" href={intercomHref(item.conversationId)} target="_blank" rel="noopener noreferrer">Open in Intercom <span aria-hidden="true">â†—</span></a>
     </li>
   );
 }
-function ScoreDrawer({ target, level, from, to, source, request, onOpenResult, onClose }) {
+function ScoreDrawer({ target, level, from, to, source, agentIds, request, onOpenResult, onClose }) {
   const [shown, setShown] = useState(false);
   const [failedOnly, setFailedOnly] = useState(!!target.failedOnly);
   const [opening, setOpening] = useState('');
@@ -462,7 +482,7 @@ function ScoreDrawer({ target, level, from, to, source, request, onOpenResult, o
   const closeButton = useRef(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
-  const query = useScoreQuery(request, 'score-conversations', { level, track: target.track, agentId: target.agentId, allAgents: target.allAgents, subset: target.subset, week: target.week, metric: target.metric, from, to, source, failedOnly });
+  const query = useScoreQuery(request, 'score-conversations', { level, track: target.track, agentId: target.agentId, allAgents: target.allAgents, subset: target.subset, week: target.week, metric: target.metric, from, to, source, agentIds, failedOnly });
 
   function dismiss() {
     if (closing.current) return;
@@ -528,7 +548,7 @@ function ScoreDrawer({ target, level, from, to, source, request, onOpenResult, o
               {target.week && <span className="dr-tag">Week of {target.week}</span>}
             </div>
           </div>
-          <button type="button" className="scv-close" onClick={dismiss} aria-label="Close" ref={closeButton}>×</button>
+          <button type="button" className="scv-close" onClick={dismiss} aria-label="Close" ref={closeButton}>Ã—</button>
         </header>
         <div className="dr-explain">
           <p>
@@ -566,7 +586,8 @@ function ScoreDrawer({ target, level, from, to, source, request, onOpenResult, o
 export function AgentScoresView({ level = 'L1', request, onOpenResult, DateFilter }) {
   const filters = useScoreFilters(level);
   const [drawer, setDrawer] = useState(null);
-  const query = useScoreQuery(request, 'score-agents', { level, from: filters.from, to: filters.to, source: filters.source });
+  const query = useScoreQuery(request, 'score-agents', { level, from: filters.from, to: filters.to, source: filters.source, agentIds: filters.agentIds });
+  useEffect(() => { filters.remember(query.data?.agentOptions); }, [query.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const group = pickTrack(query.data, filters.track, filters.source);
   const idle = query.data?.noEvaluations || [];
   const openAgent = (agent, metric, failedOnly, label) => setDrawer({ track: group.track, trackLabel: group.trackLabel, agentId: agent.agentId, agentName: agent.agentName, metric, failedOnly, label: label || 'Total score' });
@@ -602,7 +623,7 @@ export function AgentScoresView({ level = 'L1', request, onOpenResult, DateFilte
               </section>
             )}
       </div>
-      {drawer && <ScoreDrawer key={`${drawer.track}-${drawer.agentId}-${drawer.metric}`} target={drawer} level={level} from={filters.from} to={filters.to} source={filters.source} request={request} onOpenResult={onOpenResult} onClose={() => setDrawer(null)} />}
+      {drawer && <ScoreDrawer key={`${drawer.track}-${drawer.agentId}-${drawer.metric}`} target={drawer} level={level} from={filters.from} to={filters.to} source={filters.source} agentIds={filters.agentIds} request={request} onOpenResult={onOpenResult} onClose={() => setDrawer(null)} />}
     </div>
   );
 }

@@ -165,7 +165,9 @@ export function EfficiencyGauges({ items, track, open }) {
                 <span className="sx-gauge-stats">
                   <span><small>Average</small><b>{formatDuration(item.avgSeconds)}</b></span>
                   <span><small>Median</small><b>{formatDuration(item.medianSeconds)}</b></span>
-                  <span><small>Target</small><b>{targetText(item.targetSeconds)}</b></span>
+                  {item.key === 'aht'
+                    ? <span><small>Flagged</small><b>{formatPercent(item.breachRate)}</b></span>
+                    : <span><small>Target</small><b>{targetText(item.targetSeconds)}</b></span>}
                 </span>
               </span>
             </button>

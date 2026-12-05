@@ -310,7 +310,7 @@ function HandlingBreakdown({ metric, result, turns, onJump, canJump }) {
   const status = metricStatusInfo(metric.status);
   const total = saved.ahtTotalSeconds ?? (cycles.every(c => Number.isFinite(c.seconds) && !c.incomplete) ? cycles.reduce((sum,c) => sum+c.seconds,0) : null);
   const clock = at => at ? new Date(at*1000).toLocaleTimeString('en-GB', {timeZone:'Asia/Dhaka',hour12:false}) : 'Time unavailable';
-  const limit = (seconds, target) => seconds == null ? 'Unmeasured' : seconds > target ? `Over by ${secondsText(seconds-target)}` : 'Within limit';
+  const limit = (seconds, target) => seconds == null ? 'Unmeasured' : seconds > target ? 'Flagged as too long' : 'Acceptable';
   const jump = (anchor,label) => <JumpButton target={{type:'anchor',anchor}} label={label} onJump={onJump} canJump={canJump} />;
   const cluster = result.scorecard.clusters?.find(c => c.key === 'efficiency');
   const lateReply = c => !c.incomplete && c.responseSeconds > metric.target;
@@ -322,13 +322,13 @@ function HandlingBreakdown({ metric, result, turns, onJump, canJump }) {
   const automated = wraps.filter(c => actor(c) === 'bot').length;
   return <section className="scm-metric scm-handling"><header><b>AHT · Average Handling Time</b><Chip tone={status.tone}>{status.label}</Chip></header>
     <dl className="scm-aht-stats"><div><dt>Total handling time</dt><dd>{total == null ? 'Unavailable' : secondsText(total)}</dd></div><div><dt>Average per period</dt><dd>{metric.value == null ? 'Unavailable' : secondsText(metric.value)}</dd></div><div><dt>Periods over a time limit</dt><dd data-late={misses > 0}>{misses} / {cycles.length}</dd></div></dl>
-    {misses > 0 && <p><strong>Why it breached. </strong>{replies ? `The final reply exceeded its deadline in ${replies} period(s). ` : ''}{wraps.length ? `The snooze or close exceeded the ${secondsText(metric.targetWrap)} deadline in ${wraps.length} period(s). ` : ''}{automated > 0 && `Intercom recorded a bot as the actor for ${automated} of those late events. `}{!replies && wraps.length > 0 && 'All completed periods met the final-reply deadline.'}</p>}
+    {misses > 0 && <p><strong>Why it breached. </strong>{replies ? `The client waited too long for the final reply in ${replies} period(s). ` : ''}{wraps.length ? `The conversation stayed open too long after the final reply in ${wraps.length} period(s). ` : ''}{automated > 0 && `Intercom recorded a bot as the actor for ${automated} of those late events. `}{!replies && wraps.length > 0 && 'The final replies themselves were timely.'}</p>}
     {wraps.length > 0 && <p><strong>Suggested improvement. </strong>{automated > 0 ? 'Check the workflow trigger and execution timestamps. If the timer routinely fires late, allow a small buffer so the action completes by the deadline.' : 'Use the final reply timestamp to plan the snooze or close. Check who performed the action before assigning coaching.'}</p>}
     {replies > 0 && <p><strong>Reply coaching. </strong>Review the messages between the start and final reply. Look for avoidable waiting and distinguish it from time spent actively helping the customer.</p>}
     <h5>How the average was calculated</h5>
     <p>{total != null && metric.value != null ? `${secondsText(total)} of handling time ÷ ${cycles.length} handling period${cycles.length === 1 ? '' : 's'} = ${secondsText(metric.value)} per period, rounded to the nearest second.` : 'A complete average requires a recorded end for every handling period.'} Time between periods is excluded.</p>
     <h5>What determines the score</h5>
-    <p>Each period has two checks. From the recorded start, the agent has {secondsText(metric.target)} to send their final reply for that period. After that reply, the conversation must be snoozed or closed within {secondsText(metric.targetWrap)}, including when a workflow does it. Either check can breach even when the average is low.</p>
+    <p>Each period has two checks: how long the client waited for the final reply, and how long the conversation stayed open after that reply before it was snoozed or closed (including by a workflow). Either check can be flagged even when the average is low.</p>
     {cluster && <p><b>Recorded Efficiency Metrics points: {cluster.earned} / {cluster.max}.</b> A timing breach costs this category once. {result.scorecard.efficiency?.editedByAuditor ? 'A reviewer edited this category.' : ''}</p>}
     {cycles.map((c,i) => {
       const returned = c.basis === 'client_return', assigned = c.basis === 'assignment';
@@ -340,28 +340,58 @@ function HandlingBreakdown({ metric, result, turns, onJump, canJump }) {
       return <details className="scm-period" key={c.replyId || i} open={exceeded || undefined}><summary>Period {i+1} · {c.incomplete ? 'Incomplete' : secondsText(c.seconds)} <strong>{exceeded ? 'Exceeded limit' : c.incomplete ? 'Unmeasured' : 'Within limits'}</strong></summary>
         <ol><li><b>{clock(c.startAt)} · {start}</b> {returned || assigned ? jump({at:c.startAt,exactKind:returned ? 'client' : 'assignment',eventId:assigned && saved.assignmentAt === c.startAt ? saved.assignmentEventId : undefined},returned ? 'View customer message' : 'View assignment') : /^https:\/\/app\.intercom\.com\//.test(c.previousConversationLink || '') ? <a href={c.previousConversationLink} target="_blank" rel="noreferrer">Open preceding conversation ↗</a> : null}</li>
         {first && <li><b>{clock(first.replyAt)} · Earlier agent reply</b> The agent replied during this period. {jump({eventId:first.replyId,at:first.replyAt,exactKind:'agent'},'View earlier reply')}</li>}
-        <li><b>{clock(c.replyAt)} · Last agent reply</b> {secondsText(c.responseSeconds)} since the start. {limit(c.responseSeconds,metric.target)} against {secondsText(metric.target)}. {jump({eventId:c.replyId,at:c.replyAt,exactKind:'agent'},'View last agent reply')}</li>
-        <li><b>{c.incomplete ? '' : clock(c.endAt)+' · '}{end}{actor(c) === 'bot' ? ' by bot' : ''}</b> {snooze || close ? `${secondsText(c.wrapUpSeconds)} after the final reply. ${limit(c.wrapUpSeconds,metric.targetWrap)} against ${secondsText(metric.targetWrap)}.` : ''} {c.endEventId && jump({eventId:c.endEventId,at:c.endAt,partType:snooze?'snoozed':close?'close':undefined},snooze?'View snooze event':close?'View close event':'View transfer')}</li></ol>
+        <li><b>{clock(c.replyAt)} · Last agent reply</b> {secondsText(c.responseSeconds)} since the start. {limit(c.responseSeconds,metric.target)}. {jump({eventId:c.replyId,at:c.replyAt,exactKind:'agent'},'View last agent reply')}</li>
+        <li><b>{c.incomplete ? '' : clock(c.endAt)+' · '}{end}{actor(c) === 'bot' ? ' by bot' : ''}</b> {snooze || close ? `${secondsText(c.wrapUpSeconds)} after the final reply. ${limit(c.wrapUpSeconds,metric.targetWrap)}.` : ''} {c.endEventId && jump({eventId:c.endEventId,at:c.endAt,partType:snooze?'snoozed':close?'close':undefined},snooze?'View snooze event':close?'View close event':'View transfer')}</li></ol>
       </details>;
     })}
     {(metric.faults || []).map((fault,i)=><p key={i}>{fault.label}</p>)}
     <small>All event times are in Dhaka.</small></section>;
 }
 
-function EfficiencyMetric({ metric, result, turns, onJump, canJump }) {
+// Agents read these pages, so AHT text never states the allowed time. Older saved results still hold
+// the original wording; this rewrites it on display without touching the stored verdict.
+const AHT_NEUTRAL_DETAIL = 'Measured from Intercom events: how long the client waited for an answer after each query, after any holding reply, and how long the conversation stayed open after the final reply. Time spent waiting for the customer is excluded, and automatic workflow closes are not penalised.';
+export function hideTimeLimits(text) {
+  return String(text ?? '')
+    .replace(/\s*\((?:limit|target)[^)]*\)/gi, '')
+    .replace(/\s*Over the [^.]*? limit by [^.]*\./gi, ' The client waited too long.')
+    .replace(/Investigation status was enabled late by ([\dhms ]+?)\s*$/i, 'The client waited $1 for an answer, received the automatic "still with us?" reminder, and Investigation status was not on.')
+    .replace(/Investigation Status turned on ([\dhms ]+?) late/i, 'The client waited $1 and Investigation Status was not on')
+    .replace(/The client waited ([\dhms ]+?) after a holding reply for the real answer\.?/i, 'After a holding reply, the client waited $1 for the actual answer.')
+    .replace(/Last agent reply to snooze or close took ([\dhms ]+?)\.?$/i, 'The conversation stayed open for $1 after the final reply before it was snoozed or closed.')
+    .replace(/The client's query waited ([\dhms ]+?) for a real answer\.?/i, 'The client waited $1 for an answer to their query.')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+export function EfficiencyMetric({ metric, result, turns, onJump, canJump }) {
   if (metric.rule === 'query-windows-v2' || metric.rule === 'query-windows-v1') {
     const checks = metric.checks || [];
     const flagged = checks.filter(c => c.limit != null && c.seconds != null && c.seconds > c.limit);
     const other = checks.filter(c => !flagged.includes(c));
-    const card = (c,i) => <div className="scm-timing-check" key={i}><div><strong>{c.outcome}</strong><span>{c.seconds == null ? 'Timing unavailable' : secondsText(c.seconds)} · {c.limit == null ? 'Automatic workflow' : c.seconds == null ? 'Needs review' : c.seconds > c.limit ? 'Over by '+secondsText(c.seconds-c.limit) : 'Within '+secondsText(c.limit)}</span></div><span className="scm-timing-links">{[[c.startId,c.startAt,'View start'],[c.endId,c.endAt,'View event']].filter(([id,at])=>id || at).map(([eventId,at,label])=><JumpButton key={label} target={{type:'anchor',anchor:{eventId,at}}} label={label} onJump={onJump} canJump={canJump}/>)}</span></div>;
-    return <section className="scm-metric scm-timing"><header><b>AHT · Average Handling Time</b><Chip tone={metricStatusInfo(metric.status).tone}>{metricStatusInfo(metric.status).label}</Chip></header><div className="scm-timing-summary"><div><small>TOTAL HANDLING</small><strong>{secondsText(result.metrics?.ahtTotalSeconds)}</strong></div><div><small>AVERAGE PER PERIOD</small><strong>{secondsText(metric.value)}</strong></div><div><small>OVERDUE CHECKS</small><strong>{flagged.length}</strong></div></div><p>{metric.detail}</p>{(metric.reasons || []).map(r=><p key={r}>{r}</p>)}{flagged.length > 0 && <div><b>Overdue</b>{flagged.map(card)}</div>}<details><summary>View all other checks ({other.length})</summary>{other.map(card)}</details></section>;
+    const reasons = (metric.reasons || []).map(hideTimeLimits);
+    const saved = result.metrics || {};
+    // Every reason is a flag: the tile counts them all, not only the timed windows.
+    const flagCount = Math.max(flagged.length, reasons.length);
+    const reminders = [...(saved.investigationOnDelays || [])].filter(item => item.requestId || item.warningId);
+    const card = (c,i) => {
+      const late = c.limit != null && c.seconds != null && c.seconds > c.limit;
+      return <div className={`scm-timing-check${late ? ' flagged' : ''}`} key={i}><div><strong>{c.outcome}</strong><span>{c.seconds == null ? 'Timing unavailable' : `${/snooze or close/.test(c.outcome) ? 'Stayed open' : 'Client waited'} ${secondsText(c.seconds)}`} · {c.limit == null ? 'Automatic workflow' : c.seconds == null ? 'Needs review' : late ? 'Flagged as too long' : 'Acceptable'}</span></div><span className="scm-timing-links">{[[c.startId,c.startAt,'View start'],[c.endId,c.endAt,'View event']].filter(([id,at])=>id || at).map(([eventId,at,label])=><JumpButton key={label} target={{type:'anchor',anchor:{eventId,at}}} label={label} onJump={onJump} canJump={canJump}/>)}</span></div>;
+    };
+    return <section className="scm-metric scm-timing"><header><b>AHT · Average Handling Time</b><Chip tone={metricStatusInfo(metric.status).tone}>{metricStatusInfo(metric.status).label}</Chip></header>
+      <div className="scm-timing-summary"><div><small>TOTAL HANDLING</small><strong>{secondsText(result.metrics?.ahtTotalSeconds)}</strong></div><div><small>AVERAGE PER PERIOD</small><strong>{secondsText(metric.value)}</strong></div><div><small>FLAGGED CHECKS</small><strong>{flagCount}</strong></div></div>
+      {reasons.length > 0 && <div className="scm-why"><b>Why this was flagged</b><ul>{reasons.map(r => <li key={r}>{r}</li>)}</ul>{reminders.length > 0 && <span className="scm-timing-links">{reminders.flatMap((item, i) => [[item.requestId, item.requestAt, 'View agent message'], [item.warningId, item.warningAt, 'View automatic reminder']].filter(([id, at]) => id || at).map(([eventId, at, label]) => <JumpButton key={`${i}-${label}`} target={{ type: 'anchor', anchor: { eventId, at } }} label={label} onJump={onJump} canJump={canJump} />))}</span>}</div>}
+      <p className="scm-detail">{AHT_NEUTRAL_DETAIL}</p>
+      {flagged.length > 0 && <div><b>Flagged waits</b>{flagged.map(card)}</div>}
+      <details><summary>View all other checks ({other.length})</summary>{other.map(card)}</details></section>;
   }
   if (metric.key === 'aht' && result?.scorecard?.track === 'live_chat' && result.metrics?.ahtCycles?.length) return <HandlingBreakdown {...{metric,result,turns,onJump,canJump}} />;
   const status = metricStatusInfo(metric.status);
-  const target = targetText(metric);
+  const isAht = metric.key === 'aht';
+  const target = isAht ? '' : targetText(metric);
   const anchors = Array.isArray(metric.anchors) ? metric.anchors : [];
-  const reasons = Array.isArray(metric.reasons) ? metric.reasons : [];
-  const faults = (Array.isArray(metric.faults) ? metric.faults : []).filter((fault) => !reasons.includes(fault.label));
+  const reasons = (Array.isArray(metric.reasons) ? metric.reasons : []).map((r) => (isAht ? hideTimeLimits(r) : r));
+  const faults = (Array.isArray(metric.faults) ? metric.faults : []).filter((fault) => !reasons.includes(fault.label)).map((fault) => (isAht ? { ...fault, label: hideTimeLimits(fault.label) } : fault));
   const hasValue = metric.value !== null && metric.value !== undefined;
   return (
     <section className="scm-metric">
@@ -384,7 +414,7 @@ function EfficiencyMetric({ metric, result, turns, onJump, canJump }) {
           </span>
         ) : null}
       </p>
-      {metric.detail ? <p className="scm-detail">{metric.status === 'unavailable' && !hasValue ? <b>Why: </b> : null}{metric.detail}</p> : null}
+      {metric.detail ? <p className="scm-detail">{metric.status === 'unavailable' && !hasValue ? <b>Why: </b> : null}{isAht ? hideTimeLimits(metric.detail).replace(/\s*against an? [\dhms ]+ target\.?/i, '.') : metric.detail}</p> : null}
       {reasons.length || faults.length ? (
         <ul className="scm-reasons">
           {reasons.map((reason) => (
