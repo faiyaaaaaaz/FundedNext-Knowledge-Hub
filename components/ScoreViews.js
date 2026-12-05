@@ -411,28 +411,47 @@ function metricLine(item, metric, track) {
   return <span>This check <Chip tone={item.metricFailed ? 'bad' : 'good'}>{item.metricFailed ? 'Failed' : 'Clear'}</Chip></span>;
 }
 
+function whyListed(item, metric) {
+  if (item.track === 'legacy') return item.metricFailed ? 'Scored below full marks on this metric.' : '';
+  if (metric.startsWith('efficiency:')) {
+    const entry = (item.efficiency || []).find((e) => e.key === metric.slice(11));
+    if (!entry) return '';
+    const value = entry.value === null || entry.value === undefined ? 'not measured' : formatDuration(entry.value);
+    return `${entry.status === 'breach' ? 'Missed' : entry.status === 'hit' ? 'Met' : 'Not measured against'} the ${targetText(entry.target)} target: ${value}.`;
+  }
+  if (!item.metricFailed) return '';
+  const causes = (item.markedRootCauses || []).slice(0, 3);
+  if (metric === 'total') return item.outcome === 'critical_fail' || item.criticalFailed ? 'A critical check failed, so the score is 0%.' : causes.length ? `Marks lost for: ${causes.join(', ')}.` : 'Below the pass mark.';
+  return causes.length ? `Marks lost for: ${causes.join(', ')}.` : 'This check failed.';
+}
+
 function ConversationRow({ item, metric, track, busy, onOpen }) {
   const outcome = outcomeInfo(item.outcome);
+  const why = whyListed(item, metric);
+  const scoreText = item.track === 'legacy' ? (Number.isFinite(item.metricScore) ? `${item.metricScore}/${item.metricMax}` : 'n/a') : formatPercent(item.total, 0);
+  const timing = (item.efficiency || []).filter((entry) => ['frt', 'art', 'aht', 'sla'].includes(entry.key));
   return (
-    <li className="scv-conv">
-      <button type="button" className="scv-conv-main" onClick={() => onOpen(item)} disabled={busy} aria-label={`Open conversation ${item.conversationId} review`}>
-        <span className="scv-conv-top">
-          <span className="scv-conv-date">Conversation {dhakaDate(item.conversationDate)}</span><span>Audited {dhakaDate(item.auditedAt)}</span>{item.agentMessageCount != null && <span>{item.agentMessageCount} agent messages</span>}
-          <code>{item.conversationId}</code><span>{item.agentName}</span>
-          {item.track !== 'legacy' && <span className="scv-conv-total">Total {formatPercent(item.total)}</span>}
-          <Chip tone={outcome.tone}>{outcome.label}</Chip>
-          {item.manualReview && <Chip tone="warn">Manual review</Chip>}
+    <li className={`dr-row dr-${outcome.tone || 'none'}`}>
+      <button type="button" className="dr-main" onClick={() => onOpen(item)} disabled={busy} aria-label={`Open conversation ${item.conversationId} review`}>
+        <span className="dr-score"><b>{scoreText}</b><Chip tone={outcome.tone}>{outcome.label}</Chip></span>
+        <span className="dr-body">
+          <span className="dr-ids"><code>{item.conversationId}</code><strong>{item.agentName}</strong></span>
+          <span className="dr-dates">Conversation {dhakaDate(item.conversationDate)}<i aria-hidden="true">·</i>Audited {dhakaDate(item.auditedAt)}{item.agentMessageCount != null ? <><i aria-hidden="true">·</i>{item.agentMessageCount} agent messages</> : null}</span>
+          <span className="dr-metric">{metricLine(item, metric, track)}</span>
+          {why ? <span className={`dr-why ${item.metricFailed || /Missed/.test(why) ? 'bad' : ''}`}>{why}</span> : null}
+          {(timing.length > 0 || item.manualReview) && (
+            <span className="dr-chips">
+              {item.manualReview && <Chip tone="warn">Manual review</Chip>}
+              {timing.map((entry) => efficiencyChip(entry, track))}
+            </span>
+          )}
         </span>
-        <span className="scv-conv-metric">{metricLine(item, metric, track)}</span>
-        {item.markedRootCauses?.length > 0 && <span className="scv-conv-causes">{item.markedRootCauses.map((label) => <span key={label} className="scv-tag">{label}</span>)}</span>}
-        {item.efficiency?.length > 0 && <span className="scv-conv-eff">{item.efficiency.map((entry) => efficiencyChip(entry, track))}</span>}
-        {busy && <span className="scv-muted">Opening...</span>}
+        <span className="dr-go" aria-hidden="true">{busy ? '…' : '→'}</span>
       </button>
-      <a className="scv-conv-link" href={intercomHref(item.conversationId)} target="_blank" rel="noopener noreferrer">Open in Intercom <span aria-hidden="true">↗</span></a>
+      <a className="dr-link" href={intercomHref(item.conversationId)} target="_blank" rel="noopener noreferrer">Open in Intercom <span aria-hidden="true">↗</span></a>
     </li>
   );
 }
-
 function ScoreDrawer({ target, level, from, to, source, request, onOpenResult, onClose }) {
   const [shown, setShown] = useState(false);
   const [failedOnly, setFailedOnly] = useState(!!target.failedOnly);
@@ -488,28 +507,54 @@ function ScoreDrawer({ target, level, from, to, source, request, onOpenResult, o
   }
 
   const data = query.data;
+  const summary = useMemo(() => {
+    const items = data?.items || [];
+    if (!items.length) return null;
+    const scored = items.map((item) => Number(item.total)).filter(Number.isFinite);
+    return { shown: items.length, average: scored.length ? formatPercent(scored.reduce((sum, value) => sum + value, 0) / scored.length) : 'n/a', critical: items.filter((item) => item.criticalFailed || item.outcome === 'critical_fail').length, manual: items.filter((item) => item.manualReview).length };
+  }, [data]);
   return createPortal(
     <div className={`scv-drawer-root ${shown ? 'open' : ''}`}>
       <div className="scv-backdrop" onMouseDown={dismiss} aria-hidden="true" />
       <aside className="scv-drawer" role="dialog" aria-modal="true" aria-labelledby="scv-drawer-title" ref={panel}>
-        <header className="scv-drawer-head">
-          <div>
-            <h2 id="scv-drawer-title">{target.agentName}</h2>
-            <p>{target.label}<span className="scv-dot-sep" aria-hidden="true"> / </span>{target.trackLabel}</p>
-            <p className="scv-muted">{from} to {to}{data ? `, ${data.count} of ${data.totalForAgent} conversations` : ''}</p>
+        <header className="scv-drawer-head dr-head">
+          <div className="dr-head-text">
+            <span className="dr-kicker">{target.trackLabel}</span>
+            <h2 id="scv-drawer-title">{target.allAgents ? 'All agents' : target.agentName}</h2>
+            <div className="dr-context">
+              <span className="dr-tag metric">{target.label}</span>
+              <span className="dr-tag">{from} to {to}</span>
+              {['pass', 'fail', 'critical', 'manual'].includes(target.subset) && <span className="dr-tag">{{ pass: 'Passed only', fail: 'Below pass mark only', critical: 'Critical failures only', manual: 'Manual review only' }[target.subset]}</span>}
+              {target.week && <span className="dr-tag">Week of {target.week}</span>}
+            </div>
           </div>
           <button type="button" className="scv-close" onClick={dismiss} aria-label="Close" ref={closeButton}>×</button>
         </header>
+        <div className="dr-explain">
+          <p>
+            {failedOnly ? 'Conversations that failed ' : 'Every evaluated conversation for '}
+            <b>{target.label}</b>
+            {target.allAgents ? ' across all agents' : ` for ${target.agentName}`}.
+            {data ? <> Showing <b>{data.count}</b> of {data.totalForAgent}.</> : null}
+          </p>
+          {summary && (
+            <div className="dr-summary" aria-label="Summary of the list">
+              <span><b>{summary.shown}</b><small>listed</small></span>
+              <span><b>{summary.average}</b><small>average score</small></span>
+              <span className={summary.critical ? 'bad' : ''}><b>{summary.critical}</b><small>critical</small></span>
+              <span className={summary.manual ? 'warn' : ''}><b>{summary.manual}</b><small>manual review</small></span>
+            </div>
+          )}
+        </div>
         {!['pass', 'fail', 'critical', 'manual'].includes(target.subset) && <div className="scv-drawer-tools">
           <button type="button" role="switch" aria-checked={failedOnly} className={`scv-switch ${failedOnly ? 'on' : ''}`} onClick={() => setFailedOnly((value) => !value)}>
             <span className="scv-switch-track" aria-hidden="true"><span /></span>Show only failed
           </button>
-        </div>}
-        <div className="scv-drawer-body">
+        </div>}        <div className="scv-drawer-body">
           {rowError && <InlineError message={rowError} onRetry={() => setRowError('')} />}
           {query.loading ? <Skeleton rows={6} />
             : query.error ? <InlineError message={query.error} onRetry={query.retry} />
-              : data && data.items.length ? <ul className="scv-conv-list">{data.items.map((item) => <ConversationRow key={item.resultId} item={item} metric={target.metric} track={target.track} busy={opening === String(item.resultId)} onOpen={openItem} />)}</ul>
+              : data && data.items.length ? <ul className="dr-list">{data.items.map((item) => <ConversationRow key={item.resultId} item={item} metric={target.metric} track={target.track} busy={opening === String(item.resultId)} onOpen={openItem} />)}</ul>
                 : <p className="scv-empty">{failedOnly ? 'No failed conversations for this metric.' : 'No conversations for this metric in this period.'}</p>}
         </div>
       </aside>
