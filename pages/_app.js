@@ -12,6 +12,7 @@ import { useEffect } from 'react';
 import Head from 'next/head';
 import InteractionFeedback from '../components/InteractionFeedback';
 import AppVersionGuard from '../components/AppVersionGuard';
+import BackToTop from '../components/BackToTop';
 
 export default function App({ Component, pageProps }) {
   useEffect(() => {
@@ -33,5 +34,6 @@ export default function App({ Component, pageProps }) {
     <Component {...pageProps} />
     <AppVersionGuard />
     <InteractionFeedback />
+    <BackToTop />
   </>;
 }

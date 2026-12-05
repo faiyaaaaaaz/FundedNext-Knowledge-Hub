@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const [auditApi, auditPage, auditCss, activityApi, adminPage, releaseEntry] = await Promise.all([
@@ -21,7 +21,7 @@ const checks = [
   [auditPage.includes('auditAgentLabel(job)') && auditPage.includes('Audit #{job.id}'), 'history displays the agent and audit ID'],
   [auditPage.includes('confirm(`Permanently delete'), 'bulk deletion requires confirmation'],
   [auditPage.includes("request('delete-jobs'"), 'confirmed selection calls the delete endpoint'],
-  [auditPage.includes('Structured result data only'), 'history explains the stored record type'],
+  [auditPage.includes('Saved securely'), 'history explains the stored record type'],
   [auditCss.includes('.history-row.selected') && auditCss.includes('@media(max-width:760px)'), 'selection and mobile history layouts are styled'],
   [activityApi.includes('includeApiAudits'), 'activity API has an independent API-audit filter'],
   [activityApi.includes(".not('event_type', 'in', auditEventTypes)"), 'ordinary API query excludes audit records'],

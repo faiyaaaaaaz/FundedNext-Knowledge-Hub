@@ -47,7 +47,7 @@ check(/View most likely message/.test(auditPage), 'an approximate match is label
 // Speed summaries, redaction safety and the refreshed interface.
 check(/function conversationTiming/.test(auditPage) && /function summarizeTiming/.test(auditPage) && /function TimingChips/.test(auditPage), 'every conversation shows FRT, average ART and AHT');
 check(/batchTiming/.test(auditPage) && /className="speed-summary"/.test(auditPage), 'each batch shows its average FRT, ART and AHT');
-check(/history-timing/.test(auditPage) && /timingSummary/.test(auditPage), 'history rows show the batch timing averages');
+check(/hx-stats/.test(auditPage) && /timingSummary/.test(auditPage), 'history rows show the batch timing averages');
 check(/function summarizeTiming/.test(auditApi) && /timingSummary: enrichment\.timingSummary/.test(auditApi), 'the server supplies timing averages for saved batches');
 check(/const redactBody = /.test(auditSource), 'each message is redacted on its own so timestamps cannot be overwritten');
 check(!/\\\[\?AGENT\(\?:\[_ \]\\d\+\)\?\\\]\?/.test(auditSource), 'the plain word "agent" is never rewritten as a token');

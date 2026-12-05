@@ -37,4 +37,8 @@ const fast = chat([
   { at: 230, type: 'snoozed', body: '' }
 ]);
 assert.notEqual(aht(fast).status, 'breach', JSON.stringify(aht(fast).reasons));
+// Agents read these pages: the wording must flag the wait without revealing how long is allowed.
+const leaky = /\blimit\b|\btarget\b|\b12[ -]?min|\b6[ -]?min|\b12m\b|\b6m\b|\b720\b|\b360\b/i;
+for (const text of [...slowAht.reasons, slowAht.detail]) assert.doesNotMatch(text, leaky, `AHT wording leaks an allowance: ${text}`);
+assert.equal(slowAht.checks.some((c) => c.limit != null && c.seconds > c.limit), true, 'the flag itself is still tracked');
 console.log('holding replies: delays now breach AHT');

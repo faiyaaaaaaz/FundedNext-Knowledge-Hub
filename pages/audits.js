@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Head from 'next/head';
 import Link from 'next/link';
 import { ConversationSearch, MetricScoresView, AgentScoresView } from '../components/ScoreViews';
+import { AgentFilter } from '../components/ScoreFilters';
 import { humanEfficiencyStory } from '../lib/auditFeedback.mjs';
 import ScorecardVerdict, { ResultFacts, ScorecardResultCard, resultAttention, FlagIcon, RiskIcon } from '../components/ScorecardVerdict';
 import { liveChatEfficiency, handlingEventAnchors, attentionSummary } from '../lib/scorecards.mjs';
@@ -136,7 +137,8 @@ function AuditMonthGrid({ year, month, from, to, hoverIso, onPick, onHover, maxI
   );
 }
 
-function AuditDateRangeFilter({ from, to, onApply }) {
+// Filters by the date the conversation happened, never the date it was audited.
+function AuditDateRangeFilter({ from, to, onApply, label = 'Conversation date', allowAll = false }) {
   const [open, setOpen] = useState(false);
   const [custom, setCustom] = useState(false);
   const [draftFrom, setDraftFrom] = useState(from);
@@ -158,6 +160,7 @@ function AuditDateRangeFilter({ from, to, onApply }) {
     return () => document.removeEventListener('mousedown', close);
   }, [open]);
   const presets = [
+    ...(allowAll ? [['All dates', ['', '']]] : []),
     ['Today', [maximum, maximum]],
     ['Yesterday', [shiftIso(maximum, -1), shiftIso(maximum, -1)]],
     ['Past 7 days', [shiftIso(maximum, -6), maximum]],
@@ -202,8 +205,8 @@ function AuditDateRangeFilter({ from, to, onApply }) {
       >
         <span className="cal-ico">▦</span>
         <span>
-          <small>Date range</small>
-          <b>{rangeLabel(from, to)}</b>
+          <small>{label}</small>
+          <b>{from || to ? rangeLabel(from, to) : 'All dates'}</b>
         </span>
         <span className="caret">▾</span>
       </button>
@@ -2170,6 +2173,8 @@ export default function Audits() {
   useEffect(() => { setResultFilter('all'); }, [currentJob?.id]);
   const [historyAttention, setHistoryAttention] = useState('all');
   const [historyQuery, setHistoryQuery] = useState('');
+  const [historyRange, setHistoryRange] = useState({ from: '', to: '' });
+  const [historyAgents, setHistoryAgents] = useState([]);
   const [historyFilter, setHistoryFilter] = useState('scorecard');
   const stopRef = useRef(false);
   const processingRef = useRef(false);
@@ -2962,7 +2967,19 @@ export default function Audits() {
   const scorecardJobs = (data?.jobs || []).filter((job) => historyJobMatches(job, historyFilter));
   const historyNeedle = historyQuery.trim().toLowerCase().replace(/^#/, '');
   const historyJobs = (historyFilter === 'scorecard' && historyAttention !== 'all' ? scorecardJobs.filter((job) => historyAttentionCount(job, historyAttention) > 0) : scorecardJobs)
-    .filter((job) => !historyNeedle || [job.id, auditAgentLabel(job), ...(job.agentNames || []), job.runnerName, job.runnerEmail].some((part) => String(part || '').toLowerCase().includes(historyNeedle)));
+    .filter((job) => !historyNeedle || [job.id, auditAgentLabel(job), ...(job.agentNames || []), job.runnerName, job.runnerEmail].some((part) => String(part || '').toLowerCase().includes(historyNeedle)))
+    // Conversation dates (when the chats happened), not the date the batch was run.
+    .filter((job) => {
+      if (!historyRange.from && !historyRange.to) return true;
+      const period = job.conversationPeriod || (job.filters?.from ? { from: job.filters.from, to: job.filters.to || job.filters.from } : null);
+      if (!period?.from || !period?.to) return false;
+      const start = String(period.from).slice(0, 10); const end = String(period.to).slice(0, 10);
+      return (!historyRange.to || start <= historyRange.to) && (!historyRange.from || end >= historyRange.from);
+    })
+    .filter((job) => !historyAgents.length || (job.agentNames || []).some((name) => historyAgents.includes(name)));
+  const historyAgentOptions = [...new Set((data?.jobs || []).flatMap((job) => job.agentNames || []).filter(Boolean))].sort((a, b) => a.localeCompare(b))
+    .map((name) => ({ id: name, name, count: (data?.jobs || []).filter((job) => (job.agentNames || []).includes(name)).length }));
+  const historyFiltered = !!(historyRange.from || historyRange.to || historyAgents.length);
   const progress = currentJob?.total ? Math.round((currentJob.processed / currentJob.total) * 100) : 0;
   const avg = (key) =>
     completedResults.length
@@ -3652,7 +3669,12 @@ export default function Audits() {
                 </div>
                 <div className="hx-search">
                   <input type="search" value={historyQuery} onChange={(event) => { setHistoryQuery(event.target.value); setSelectedHistoryJobs([]); }} placeholder="Search batches by agent name, batch number or who ran it" aria-label="Search audit batches" autoComplete="off" />
-                  {historyQuery && <small>{historyJobs.length} of {scorecardJobs.length} batches</small>}
+                  {(historyQuery || historyFiltered) && <small>{historyJobs.length} of {scorecardJobs.length} batches</small>}
+                </div>
+                <div className="hx-filters">
+                  <AuditDateRangeFilter from={historyRange.from} to={historyRange.to} allowAll label="Conversation date" onApply={(from, to) => { setHistoryRange({ from, to }); setSelectedHistoryJobs([]); }} />
+                  <AgentFilter options={historyAgentOptions} value={historyAgents} countLabel="batches" onChange={(ids) => { setHistoryAgents(ids); setSelectedHistoryJobs([]); }} />
+                  {historyFiltered && <button type="button" className="af-clear" onClick={() => { setHistoryRange({ from: '', to: '' }); setHistoryAgents([]); setSelectedHistoryJobs([]); }}>Reset filters</button>}
                 </div>
                 <div className="scm-history-filter">
                   <label>
