@@ -27,7 +27,7 @@ const checks = [
   [auditPage.includes('loading="lazy"') && auditPage.includes('transcript-attachments'), 'transcript images load lazily on demand'],
   [statsApi.includes("auditAccess") && workspace.includes('◎ My Audits'), 'workspace exposes My Audits only to authorized users'],
   [searchApi.includes('NOTICE[\\s_-]*CONFLICT'), 'private response metadata accepts underscore-free labels'],
-  [auditPage.includes('history-scores') && auditApi.includes('scoreSummary'), 'history shows color-ready score summaries']
+  [auditPage.includes('hx-stats') && auditApi.includes('scoreSummary'), 'history shows color-ready score summaries']
   ,[auditLib.includes('preya@nextventures.io') && auditLib.includes('canReviewAuditDisputes'), 'audit dispute decisions are restricted to the named reviewers']
   ,[auditApi.includes("action === 'update-audit-snippet'") && auditApi.includes("action === 'delete-audit-snippet'"), 'audit snippets can be edited and deleted through restricted endpoints']
   ,[auditApi.includes('snippetDraftVersion = 1') && auditApi.includes('loadReferencedFaqEvidence(sb,requested)') && auditApi.includes("['FAQ','Notice'].includes(e.kind)"), 'approval queues guidance for FAQ and Notice verification']
