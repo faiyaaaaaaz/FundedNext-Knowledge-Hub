@@ -54,7 +54,7 @@ export function InsightBand({ insights, open }) {
           );
           const actionable = item.metric || item.subset || item.failedOnly;
           return actionable
-            ? <button key={item.key} type="button" className={`sx-insight sx-${tone}`} onClick={() => open(item.title || item.text, item.metric || 'total', !!item.failedOnly, item.subset)}>{body}</button>
+            ? <button key={item.key} type="button" className={`sx-insight sx-${tone}`} onClick={() => open(item.label || item.title || item.text, item.metric || 'total', !!item.failedOnly, item.subset)}>{body}</button>
             : <div key={item.key} className={`sx-insight sx-${tone}`}>{body}</div>;
         })}
       </div>

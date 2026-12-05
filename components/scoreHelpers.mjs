@@ -134,7 +134,7 @@ export function buildInsights(overview, previous, { track = '' } = {}) {
     const cause = topCause(weakest);
     let text = `${weakest.displayName} is the weakest area: it keeps ${formatPercent(weakest.keptPercent)} of its points, and ${formatPercent(weakest.failRate)} of ${plural(weakest.evaluated, 'evaluated conversation', 'evaluated conversations')} failed it.`;
     if (cause) text += ` The most common root cause is ${cause.label} (${plural(cause.count, 'time', 'times')}).`;
-    out.push({ key: 'weakest', metric: weakest.key, failedOnly: weakest.failRate > 0, text, tone: healthTone(weakest.keptPercent), title: `Weakest area: ${weakest.displayName}`, stat: formatPercent(weakest.keptPercent), statLabel: 'of points kept', action: 'Review failed conversations' });
+    out.push({ key: 'weakest', label: weakest.displayName, metric: weakest.key, failedOnly: weakest.failRate > 0, text, tone: healthTone(weakest.keptPercent), title: `Weakest area: ${weakest.displayName}`, stat: formatPercent(weakest.keptPercent), statLabel: 'of points kept', action: 'Review failed conversations' });
   }
 
   if (previous && previous.evaluated > 0) {
@@ -146,24 +146,24 @@ export function buildInsights(overview, previous, { track = '' } = {}) {
       if (before && isNum(before.keptPercent)) candidates.push({ name: `Points kept in ${cluster.displayName}`, metric: cluster.key, now: cluster.keptPercent, then: before.keptPercent });
     }
     const moved = candidates.map((item) => ({ ...item, delta: Math.round((item.now - item.then) * 10) / 10 })).filter((item) => item.delta !== 0).sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))[0];
-    if (moved) out.push({ key: 'change', metric: moved.metric, subset: moved.subset, tone: moved.delta > 0 ? 'good' : 'bad', title: moved.delta > 0 ? 'Biggest improvement' : 'Biggest drop', stat: `${Math.abs(moved.delta)} pts`, statLabel: 'vs previous period', action: 'See the conversations', text: `${moved.name} ${moved.delta > 0 ? 'rose' : 'fell'} by ${Math.abs(moved.delta)} points versus the previous period, from ${formatPercent(moved.then)} to ${formatPercent(moved.now)}. This is the biggest change among the headline numbers.` });
+    if (moved) out.push({ key: 'change', label: moved.name, metric: moved.metric, subset: moved.subset, tone: moved.delta > 0 ? 'good' : 'bad', title: moved.delta > 0 ? 'Biggest improvement' : 'Biggest drop', stat: `${Math.abs(moved.delta)} pts`, statLabel: 'vs previous period', action: 'See the conversations', text: `${moved.name} ${moved.delta > 0 ? 'rose' : 'fell'} by ${Math.abs(moved.delta)} points versus the previous period, from ${formatPercent(moved.then)} to ${formatPercent(moved.now)}. This is the biggest change among the headline numbers.` });
   }
 
   const efficiency = (overview.efficiency || []).filter((item) => item.measured > 0 && isNum(item.breachRate));
   if (efficiency.length) {
     const worst = [...efficiency].sort((a, b) => b.breachRate - a.breachRate)[0];
     const name = efficiencyName(worst.key, track, worst.label).long;
-    if (worst.breachRate > 0) out.push({ key: 'efficiency', metric: `efficiency:${worst.key}`, failedOnly: true, tone: breachTone(worst.breachRate), title: `Slowest area: ${name}`, stat: formatPercent(worst.breachRate), statLabel: 'missed target', action: 'Review breaches', text: `${name} breaches most often: ${formatPercent(worst.breachRate)} of ${plural(worst.measured, 'measured conversation', 'measured conversations')} missed the ${isNum(worst.targetSeconds) ? `${formatDuration(worst.targetSeconds)} target` : 'target'}.` });
+    if (worst.breachRate > 0) out.push({ key: 'efficiency', label: name, metric: `efficiency:${worst.key}`, failedOnly: true, tone: breachTone(worst.breachRate), title: `Slowest area: ${name}`, stat: formatPercent(worst.breachRate), statLabel: 'missed target', action: 'Review breaches', text: `${name} breaches most often: ${formatPercent(worst.breachRate)} of ${plural(worst.measured, 'measured conversation', 'measured conversations')} missed the ${isNum(worst.targetSeconds) ? `${formatDuration(worst.targetSeconds)} target` : 'target'}.` });
     else out.push({ key: 'efficiency', tone: 'good', title: 'Timing on target', stat: '0%', statLabel: 'breaches', text: 'No efficiency metric breached its target in this period.' });
   }
 
   if (!legacy && (overview.critical || []).length) {
     const worst = [...overview.critical].sort((a, b) => b.failed - a.failed)[0];
-    if (worst && worst.failed > 0) out.push({ key: 'critical', metric: worst.key, failedOnly: true, tone: 'bad', title: `Critical check failing: ${worst.name}`, stat: String(worst.failed), statLabel: worst.failed === 1 ? 'conversation' : 'conversations', action: 'Review critical failures', text: `${worst.name} is the critical check that failed most: ${plural(worst.failed, 'conversation', 'conversations')} (${formatPercent(worst.failed / overview.evaluated * 100)} of those evaluated).` });
+    if (worst && worst.failed > 0) out.push({ key: 'critical', label: worst.name, metric: worst.key, failedOnly: true, tone: 'bad', title: `Critical check failing: ${worst.name}`, stat: String(worst.failed), statLabel: worst.failed === 1 ? 'conversation' : 'conversations', action: 'Review critical failures', text: `${worst.name} is the critical check that failed most: ${plural(worst.failed, 'conversation', 'conversations')} (${formatPercent(worst.failed / overview.evaluated * 100)} of those evaluated).` });
     else out.push({ key: 'critical', tone: 'good', title: 'No critical failures', stat: '0', statLabel: 'conversations', text: 'No critical check failed in this period.' });
   }
 
-  if (overview.manualReviewCount > 0) out.push({ key: 'manual', subset: 'manual', tone: 'warn', title: 'Awaiting manual review', stat: formatNumber(overview.manualReviewCount), statLabel: 'conversations', action: 'Open the review queue', text: `${plural(overview.manualReviewCount, 'conversation needs', 'conversations need')} manual review out of ${formatNumber(overview.evaluated)} evaluated.` });
+  if (overview.manualReviewCount > 0) out.push({ key: 'manual', label: 'Needs manual review', subset: 'manual', tone: 'warn', title: 'Awaiting manual review', stat: formatNumber(overview.manualReviewCount), statLabel: 'conversations', action: 'Open the review queue', text: `${plural(overview.manualReviewCount, 'conversation needs', 'conversations need')} manual review out of ${formatNumber(overview.evaluated)} evaluated.` });
   return out;
 }
 

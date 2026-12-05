@@ -2283,6 +2283,7 @@ export default function Audits() {
     }
     if (response.status === 401) {
       localStorage.removeItem('appSession');
+      try { localStorage.removeItem('auditBootstrapCache'); } catch { /* optional */ }
       setSession('');
     }
     if (!response.ok) {
@@ -2293,31 +2294,50 @@ export default function Audits() {
     return result;
   }
 
+  // Remember the last answer so a section opened in a new tab can show at once while fresh data loads behind it.
+  function paintBootstrap(result, { first = true } = {}) {
+    setData(result);
+    if (first) setSelectedAgents([]);
+    setEnabledDraft(result.enabledAgentIds || []);
+    setLevel2Draft(result.level2AgentIds || []);
+    if (result.thresholds) setThresholdDraft(result.thresholds);
+    setAccessDraft((result.access?.config?.emails || []).join('\n'));
+    setSelfAccessDraft((result.access?.selfConfig?.emails || []).join('\n'));
+    setModelsDraft((result.models || []).join('\n'));
+    const wanted = new URLSearchParams(window.location.search).get('view') || '';
+    if (/^[a-z0-9-]{3,40}$/.test(wanted) && wanted !== 'undefined') setViewState(wanted);
+    else if (first && result.access?.permission === 'self') setViewState('history');
+    return wanted;
+  }
+
   async function bootstrap(token = session, visit = false, { historyOnly = false } = {}) {
-    if (!historyOnly) setLoading(true);
+    let painted = false;
+    if (!historyOnly && visit) {
+      try {
+        const saved = JSON.parse(localStorage.getItem('auditBootstrapCache') || 'null');
+        if (saved?.token === token.slice(-16) && saved.result?.access && Date.now() - Number(saved.at || 0) < 6 * 3600 * 1000) {
+          paintBootstrap(saved.result);
+          painted = true;
+          setLoading(false);
+        }
+      } catch { /* a missing or damaged cache just means the normal load */ }
+    }
+    if (!historyOnly && !painted) setLoading(true);
     setError('');
     try {
       const response = await fetch('/api/audits?action=bootstrap' + (visit ? '&visit=1' : ''), { headers: { 'x-app-session': token } });
       const result = await response.json();
       if (!response.ok) {
         if (response.status === 403) setAccessDenied(true);
+        try { localStorage.removeItem('auditBootstrapCache'); } catch { /* optional */ }
         throw new Error(result.error || 'Could not load Conversation Audit.');
       }
       if (historyOnly) {
         setData(current => ({ ...current, jobs: result.jobs }));
         return;
       }
-      setData(result);
-      setSelectedAgents([]);
-      setEnabledDraft(result.enabledAgentIds || []);
-      setLevel2Draft(result.level2AgentIds || []);
-      setThresholdDraft(result.thresholds);
-      setAccessDraft((result.access?.config?.emails || []).join('\n'));
-      setSelfAccessDraft((result.access?.selfConfig?.emails || []).join('\n'));
-      setModelsDraft((result.models || []).join('\n'));
-      const wanted = new URLSearchParams(window.location.search).get('view') || '';
-      if (/^[a-z0-9-]{3,40}$/.test(wanted) && wanted !== 'undefined') setViewState(wanted);
-      else if (result.access?.permission === 'self') setViewState('history');
+      const wanted = paintBootstrap(result, { first: !painted });
+      try { localStorage.setItem('auditBootstrapCache', JSON.stringify({ token: token.slice(-16), at: Date.now(), result })); } catch { /* storage may be full or blocked */ }
       const active = (result.jobs || []).find((job) => ['queued', 'running', 'paused'].includes(job.status));
       if (active && result.access?.canRun) await loadJob(active.id, token, { keepView: /^[a-z0-9-]{3,40}$/.test(wanted) && wanted !== 'undefined' });
       if (result.access?.canRun) checkHealth(token);
@@ -2335,7 +2355,6 @@ export default function Audits() {
       if (!historyOnly) setLoading(false);
     }
   }
-
   async function checkHealth(token = session) {
     setHealth({ state: 'checking', checkedAt: null, intercom: { detail: 'Checking Intercom…' }, gemini: [], healthyGeminiKeys: 0 });
     try {
