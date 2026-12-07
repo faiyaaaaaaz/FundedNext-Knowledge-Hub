@@ -1,4 +1,4 @@
-import { averageReplyMetric, handlingEventAnchors, liveChatEfficiency, attentionOf } from '../lib/scorecards.mjs';
+import { averageReplyMetric, handlingEventAnchors, liveChatEfficiency, attentionOf, hideTimeLimits } from '../lib/scorecards.mjs';
 import { useEffect, useId, useState } from 'react';
 import {
   anchorLabel,
@@ -351,18 +351,6 @@ function HandlingBreakdown({ metric, result, turns, onJump, canJump }) {
 // Agents read these pages, so AHT text never states the allowed time. Older saved results still hold
 // the original wording; this rewrites it on display without touching the stored verdict.
 const AHT_NEUTRAL_DETAIL = 'Measured from Intercom events: how long the client waited for an answer after each query, after any holding reply, and how long the conversation stayed open after the final reply. Time spent waiting for the customer is excluded, and automatic workflow closes are not penalised.';
-export function hideTimeLimits(text) {
-  return String(text ?? '')
-    .replace(/\s*\((?:limit|target)[^)]*\)/gi, '')
-    .replace(/\s*Over the [^.]*? limit by [^.]*\./gi, ' The client waited too long.')
-    .replace(/Investigation status was enabled late by ([\dhms ]+?)\s*$/i, 'The client waited $1 for an answer, received the automatic "still with us?" reminder, and Investigation status was not on.')
-    .replace(/Investigation Status turned on ([\dhms ]+?) late/i, 'The client waited $1 and Investigation Status was not on')
-    .replace(/The client waited ([\dhms ]+?) after a holding reply for the real answer\.?/i, 'After a holding reply, the client waited $1 for the actual answer.')
-    .replace(/Last agent reply to snooze or close took ([\dhms ]+?)\.?$/i, 'The conversation stayed open for $1 after the final reply before it was snoozed or closed.')
-    .replace(/The client's query waited ([\dhms ]+?) for a real answer\.?/i, 'The client waited $1 for an answer to their query.')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
-}
 
 export function EfficiencyMetric({ metric, result, turns, onJump, canJump }) {
   if (metric.rule === 'query-windows-v2' || metric.rule === 'query-windows-v1') {
