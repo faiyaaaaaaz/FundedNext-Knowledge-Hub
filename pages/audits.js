@@ -1703,7 +1703,10 @@ function ReviewStepper({ info, onStep }) {
   );
 }
 
-function ConversationReviewModal({ state, onClose, onStep, stepInfo, onSubmitDispute, onReviewDispute, onEditScore, onEditScorecard, canReview }) {
+function ConversationReviewModal({ state, onClose, onStep, stepInfo, onReaudit, onSubmitDispute, onReviewDispute, onEditScore, onEditScorecard, canReview }) {
+  const [confirmingReaudit, setConfirmingReaudit] = useState(false);
+  const reauditKey = state?.result?.id;
+  useEffect(() => { setConfirmingReaudit(false); }, [reauditKey]);
   useEffect(() => {
     if (!state || !stepInfo) return undefined;
     const onKey = (event) => {
@@ -1779,6 +1782,19 @@ function ConversationReviewModal({ state, onClose, onStep, stepInfo, onSubmitDis
           </div>
           <ReviewStepper info={stepInfo} onStep={onStep} />
           <div>
+            {onReaudit && result.status === 'completed' && result.scorecard && (
+              confirmingReaudit && state.reaudit?.phase !== 'running' ? (
+                <span className="rv-confirm" role="group" aria-label="Confirm audit again">
+                  <span className="rv-confirm-text">Replace the current scores and verdict?</span>
+                  <button type="button" className="rv-go" onClick={() => { setConfirmingReaudit(false); onReaudit(result); }}>Yes, audit again</button>
+                  <button type="button" onClick={() => setConfirmingReaudit(false)}>Cancel</button>
+                </span>
+              ) : (
+                <button type="button" className={`rv-reaudit${state.reaudit?.phase === 'running' ? ' busy' : ''}`} disabled={state.reaudit?.phase === 'running' || state.loading} onClick={() => setConfirmingReaudit(true)}>
+                  {state.reaudit?.phase === 'running' ? (<><span className="rv-spin" aria-hidden="true" /> Auditing again…</>) : (<><span aria-hidden="true">✦</span> Audit Again with AI</>)}
+                </button>
+              )
+            )}
             <CopyConversationId value={result.conversationId} />
             <a href={conversationHref(result)} target="_blank" rel="noreferrer">
               Open in Intercom ↗
@@ -1788,6 +1804,13 @@ function ConversationReviewModal({ state, onClose, onStep, stepInfo, onSubmitDis
             </button>
           </div>
         </header>
+        {state.reaudit && (
+          <div className={`rv-banner ${state.reaudit.phase}`} role="status" aria-live="polite">
+            {state.reaudit.phase === 'running' && <span className="rv-spin" aria-hidden="true" />}
+            <span>{state.reaudit.message}</span>
+            {state.reaudit.phase !== 'running' && <button type="button" aria-label="Dismiss" onClick={() => onReaudit && onReaudit(null)}>×</button>}
+          </div>
+        )}
         {state.loading ? (
           <div className="comparison-loading">
             <StatusOrb state="checking" />
@@ -2786,6 +2809,26 @@ export default function Audits() {
       el.classList.add('rc-wobble');
       setTimeout(() => el.classList.remove('rc-wobble'), 1100);
     }, 60);
+  }
+  // Audits the open conversation again and swaps the new verdict into the modal and the batch list, in place.
+  async function reauditFromModal(target) {
+    if (!target) { setComparison((current) => (current ? { ...current, reaudit: null } : current)); return; }
+    const id = String(target.id);
+    const same = (current) => current?.result && String(current.result.id) === id;
+    setComparison((current) => (same(current) ? { ...current, reaudit: { phase: 'running', message: 'Auditing this conversation again. This usually takes under a minute; the current scores stay until the new ones are ready.' } } : current));
+    try {
+      const response = await request('reaudit-result', { resultId: target.id });
+      const fresh = response.result;
+      const pct = (card) => (card && card.total != null ? `${Math.round(card.total * 1000) / 10}%` : '–');
+      const outcomeText = (card) => (card?.outcome === 'critical_fail' ? 'Critical failure' : card?.outcome === 'pass' ? 'Pass' : card?.outcome === 'fail' ? 'Below pass mark' : '');
+      const message = `Audit updated: ${pct(target.scorecard)} ${outcomeText(target.scorecard)} → ${pct(fresh.scorecard)} ${outcomeText(fresh.scorecard)}. Scores, verdict and findings below are the new ones.`;
+      const merge = (item) => ({ ...item, ...fresh, dispute: item.dispute });
+      setResults((current) => current.map((item) => (String(item.id) === id ? merge(item) : item)));
+      setComparison((current) => (same(current) ? { ...current, result: merge(current.result), reaudit: { phase: 'done', message } } : current));
+      bootstrap(session, false, { historyOnly: true }).catch(() => {});
+    } catch (err) {
+      setComparison((current) => (same(current) ? { ...current, reaudit: { phase: 'error', message: `The conversation could not be audited again, so the earlier result is unchanged. ${err.message || ''}`.trim() } } : current));
+    }
   }
   function stepComparison(dir) {
     if (!comparison?.fromList) return;
@@ -4386,6 +4429,7 @@ export default function Audits() {
         state={comparison}
         onClose={closeComparison}
         onStep={stepComparison}
+        onReaudit={data?.access?.canRun ? reauditFromModal : null}
         stepInfo={comparison?.fromList ? (() => { const i = reviewable.findIndex((r) => resultKey(r) === resultKey(comparison.result)); return { index: i, total: reviewable.length }; })() : null}
         onSubmitDispute={submitAuditDispute}
         onReviewDispute={reviewAuditDispute}
