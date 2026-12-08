@@ -481,6 +481,47 @@ async function prefetchConversationResult(item, { access, sb, jobId, keys, admin
   } finally { redacted.ephemeralMap.clear(); redacted.tokenReplacements.clear(); }
 }
 
+// Scores one saved conversation again from the modal and writes the new verdict over the same result row, so the
+// batch, its counts and any dispute stay exactly where they are. Nothing is served from the audit cache.
+async function reauditResult(access, sb, resultId) {
+  const deadlineAt = Date.now() + 100000;
+  const row = checked(await sb.from('activity_logs').select('id,created_at,metadata').eq('id', String(resultId || '')).eq('event_type', 'conversation_audit_result').maybeSingle(), 'Could not load the audit result');
+  const current = row?.metadata;
+  if (!current || current.status !== 'completed' || Number(current.scorecardVersion) !== 2) throw new Error('Only completed scorecard results can be audited again.');
+  const jobRow = await loadJob(sb, current.jobId); const meta = jobRow.metadata || {};
+  const keys = await getKeys();
+  const [admins, level2AgentIds] = await Promise.all([fetchIntercomAdmins(keys.intercomToken), getAuditLevel2Config(sb)]);
+  const conversation = await fetchConversation(keys.intercomToken, current.conversationId);
+  const turns = conversationTurns(conversation, admins);
+  const targetId = String(current.agentId);
+  const level2Strings = level2AgentIds.map(String);
+  let ticketBundle = null;
+  if (level2Strings.length) {
+    const found = await ticketTargetIds({ token: keys.intercomToken, conversation, admins, level2AgentIds: level2Strings, item: { targetAgentId: targetId } });
+    if (found.ticketIds.length) ticketBundle = found;
+  }
+  const redacted = redactConversation(turns, conversation, admins);
+  const knowledge = await retrieveAuditEvidence(sb, redacted.transcript, { keys });
+  const agent = admins.find((candidate) => String(candidate.id) === targetId) || { id: targetId, name: current.agentName || `Agent ${targetId}` };
+  const prefix = `${current.conversationId}:${targetId}:`; const ahtAnchors = {};
+  for (const [key, value] of Object.entries(meta.workloadAnchors || {})) if (key.startsWith(prefix)) ahtAnchors[key.slice(prefix.length)] = value;
+  const metrics = deriveMetrics(conversation, turns, targetId, { supportLevel: level2Strings.includes(targetId) ? 'level2' : 'standard', thresholds: meta.thresholds, ahtAnchors });
+  const level2 = level2Strings.includes(targetId);
+  let outcome;
+  try { outcome = await scoreScorecardTarget({ sb, keys, deadlineAt, conversation, turns, targetId, agent, level2, redacted, knowledge, metrics, thresholds: meta.thresholds, admins, ticketBundle, cachedLookup: null }); }
+  finally { redacted.ephemeralMap.clear(); redacted.tokenReplacements.clear(); }
+  const now = new Date().toISOString();
+  const previous = { total: current.scorecard?.total ?? null, outcome: current.scorecard?.outcome || '', at: current.reaudit?.at || row.created_at };
+  const metadata = {
+    ...current, ...scorecardResultFields(outcome), metrics: outcome.track === 'pstf' ? { supportLevel: 'level2', pstf: true } : metrics,
+    evidence: (knowledge.evidence || []).map(({ kind, id, title, url, postedAt }) => ({ kind, id, title, url, postedAt })), evidenceRetrievedAt: knowledge.retrievedAt, redactionCount: redacted.redactionCount,
+    reusedDeterministicResult: false, reusedFromResultId: null, provider: 'gemini', model: outcome.model?.model, keyName: outcome.model?.keyName, keyFingerprint: outcome.model?.keyFingerprint, routeAttempts: outcome.model?.attempts, usage: outcome.model?.usage,
+    reaudit: { count: Number(current.reaudit?.count || 0) + 1, at: now, by: access.email || access.name || '', previous }
+  };
+  const saved = checked(await sb.from('activity_logs').update({ metadata }).eq('id', row.id).select('id,created_at,metadata').single(), 'Could not save the new audit result');
+  return publicResult(saved);
+}
+
 async function processNext(access, sb, jobId) {
   // The function is cut off at 120s; Gemini must hand back before that so progress is never lost.
   const deadlineAt = Date.now() + 100000;
@@ -752,7 +793,7 @@ export default async function handler(req, res) {
     if (!access.external && !canManageAudits(access)) { const sendJson = res.json.bind(res); res.json = (payload) => sendJson(hideJobCreator(payload)); }
     if (access.external) {
       const required = action === 'health' || action === 'bootstrap' ? 'diagnostics:read'
-        : ['create-job','process-next','pause-job','resume-job','cancel-job','retry-conversation','refresh-query-timing'].includes(action) ? 'audit:run'
+        : ['create-job','process-next','pause-job','resume-job','cancel-job','retry-conversation','reaudit-result','refresh-query-timing'].includes(action) ? 'audit:run'
           : action === 'conversation-view' ? 'transcripts:read-redacted' : 'audit:read';
       if (!hasExternalScope(access, required)) return res.status(403).json({ error: `Developer API key lacks the ${required} permission.` });
     }
@@ -1024,6 +1065,10 @@ export default async function handler(req, res) {
       const row = await loadJob(sb, body.jobId);
       if (row.metadata?.status === 'cancelled') throw new Error('A cancelled audit cannot be resumed. Start a new audit instead.');
       return res.json({ job: publicJob(await updateJob(sb, row, { pauseRequested: false, cancelRequested: false, status: 'queued', stage: 'Resume confirmed — preparing the next conversation', error: '' })) });
+    }
+    if (action === 'reaudit-result') {
+      requireRunner(permission, access);
+      return res.json({ result: await reauditResult(access, sb, body.resultId) });
     }
     if (action === 'retry-conversation') {
       requireRunner(permission, access);
