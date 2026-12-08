@@ -573,7 +573,7 @@ export default async function handler(req, res) {
             return res.status(200).json({
               answer: finalAnswer, sources: direct.sources, segments: direct.segments, answerProvider: 'gemini', usedFallback: false,
               confidence: direct.confidence, confidenceLabel: direct.confidenceLabel, queryLogId, reliabilityRevision: '2026-11-27-direct-articles-v1',
-              confidenceReasons: direct.confidenceReasons, selectedScope: { product: selectedProduct, model: selectedModelFromUi?.slug || 'all', label: scopeLabel },
+              confidenceReasons: direct.confidenceReasons, searchPlan: direct.trail.plan, retrievedArticles: direct.trail.articles.map((item) => item.title), selectedScope: { product: selectedProduct, model: selectedModelFromUi?.slug || 'all', label: scopeLabel },
               ambiguous: false, interpretations: [], usedCalculator: okCalc.length > 0, questionCoverage: direct.questionCoverage, coverageSummary: direct.coverageSummary,
               noticeConflict: false, escalations: []
             });
