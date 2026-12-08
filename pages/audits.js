@@ -1686,6 +1686,35 @@ function scorecardJumpTarget(target, timeline, metrics) {
   return note ? note.id : null;
 }
 
+// One slim line while a conversation is audited again. The server does the work in a single request, so the stage
+// names follow the order the audit really runs in and are timed to a typical run; the bar eases toward the end
+// and never claims to be finished before the result arrives.
+const REAUDIT_STAGES = [
+  [0, 'Reading the live conversation'],
+  [4, 'Removing personal details'],
+  [8, 'Matching current FAQs and notices'],
+  [14, 'AI is scoring every criterion'],
+  [40, 'A second reviewer is double-checking'],
+  [70, 'Almost there, saving the new result'],
+];
+function ReauditProgress({ startedAt }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(timer); }, []);
+  const seconds = Math.max(0, (now - (startedAt || now)) / 1000);
+  let stage = 0;
+  REAUDIT_STAGES.forEach(([from], index) => { if (seconds >= from) stage = index; });
+  const fill = Math.min(94, 94 * (1 - Math.exp(-seconds / 38)));
+  return (
+    <div className="rv-progress" role="status" aria-live="polite" aria-label={`Auditing again: ${REAUDIT_STAGES[stage][1]}`}>
+      <span className="rv-orb" aria-hidden="true"><i /></span>
+      <span className="rv-stage" key={stage}>{REAUDIT_STAGES[stage][1]}<span className="rv-dots" aria-hidden="true"><b>.</b><b>.</b><b>.</b></span></span>
+      <span className="rv-steps" aria-hidden="true">{REAUDIT_STAGES.map((_, index) => <i key={index} className={index < stage ? 'done' : index === stage ? 'now' : ''} />)}</span>
+      <span className="rv-time">{Math.floor(seconds)}s</span>
+      <span className="rv-bar" aria-hidden="true"><span style={{ width: `${fill}%` }} /></span>
+    </div>
+  );
+}
+
 function ReviewStepper({ info, onStep }) {
   if (!info || info.index < 0) return null;
   const hasPrev = info.index > 0;
@@ -1695,7 +1724,7 @@ function ReviewStepper({ info, onStep }) {
       <button type="button" disabled={!hasPrev} onClick={() => onStep(-1)} title={hasPrev ? 'Previous conversation (←)' : 'This is the first conversation in the batch'}>
         <span aria-hidden="true">‹</span> {hasPrev ? 'Previous' : 'No earlier'}
       </button>
-      <span className="rv-step-count" aria-live="polite">{info.index + 1} of {info.total}</span>
+      <span className="rv-step-count" aria-live="polite" title={info.label ? `Filter: ${info.label}` : 'All conversations in this batch'}>{info.index + 1} of {info.total}{info.label ? <em> · {info.label}</em> : null}</span>
       <button type="button" disabled={!hasNext} onClick={() => onStep(1)} title={hasNext ? 'Next conversation (→)' : 'This is the last conversation in the batch'}>
         {hasNext ? 'Next' : 'No more'} <span aria-hidden="true">›</span>
       </button>
@@ -1804,11 +1833,12 @@ function ConversationReviewModal({ state, onClose, onStep, stepInfo, onReaudit, 
             </button>
           </div>
         </header>
-        {state.reaudit && (
+        {state.reaudit?.phase === 'running' && <ReauditProgress startedAt={state.reaudit.startedAt} />}
+        {state.reaudit && state.reaudit.phase !== 'running' && (
           <div className={`rv-banner ${state.reaudit.phase}`} role="status" aria-live="polite">
-            {state.reaudit.phase === 'running' && <span className="rv-spin" aria-hidden="true" />}
+            <span aria-hidden="true" className="rv-mark">{state.reaudit.phase === 'done' ? '✓' : '!'}</span>
             <span>{state.reaudit.message}</span>
-            {state.reaudit.phase !== 'running' && <button type="button" aria-label="Dismiss" onClick={() => onReaudit && onReaudit(null)}>×</button>}
+            <button type="button" aria-label="Dismiss" onClick={() => onReaudit && onReaudit(null)}>×</button>
           </div>
         )}
         {state.loading ? (
@@ -1824,7 +1854,7 @@ function ConversationReviewModal({ state, onClose, onStep, stepInfo, onReaudit, 
           </div>
         ) : (
           <div className="comparison-columns">
-            <article className="comparison-verdict">
+            <article className={`comparison-verdict${state.reaudit?.phase === 'running' ? ' rv-refreshing' : state.reaudit?.phase === 'done' ? ' rv-fresh' : ''}`}>
               {result.scorecard ? (
                 <ScorecardVerdict turns={state.conversation?.turns || []}
                   result={result}
@@ -2815,7 +2845,7 @@ export default function Audits() {
     if (!target) { setComparison((current) => (current ? { ...current, reaudit: null } : current)); return; }
     const id = String(target.id);
     const same = (current) => current?.result && String(current.result.id) === id;
-    setComparison((current) => (same(current) ? { ...current, reaudit: { phase: 'running', message: 'Auditing this conversation again. This usually takes under a minute; the current scores stay until the new ones are ready.' } } : current));
+    setComparison((current) => (same(current) ? { ...current, reaudit: { phase: 'running', startedAt: Date.now() } } : current));
     try {
       const response = await request('reaudit-result', { resultId: target.id });
       const fresh = response.result;
@@ -2832,19 +2862,28 @@ export default function Audits() {
   }
   function stepComparison(dir) {
     if (!comparison?.fromList) return;
-    const index = reviewable.findIndex((r) => resultKey(r) === resultKey(comparison.result));
-    const next = reviewable[index + dir];
+    // The order is the list as it was filtered when this conversation was opened, so browsing stays steady even if a
+    // re-audit moves a conversation out of the active filter.
+    const keys = comparison.nav?.keys || [];
+    const index = keys.indexOf(resultKey(comparison.result));
+    let step = index + dir; let next = null;
+    while (index >= 0 && step >= 0 && step < keys.length && !next) {
+      next = results.find((r) => resultKey(r) === keys[step] && r.status === 'completed') || null;
+      if (!next) step += dir;
+    }
     if (next) {
       setLastViewed(resultKey(next));
-      openComparison(next, true);
+      openComparison(next, true, comparison.nav);
     }
   }
 
-  async function openComparison(result, fromList = false) {
-    setComparison({ result, fromList, loading: true, conversation: null, error: '' });
+  const filterNames = { critical: 'Critical failure', below: 'Below pass mark', manual: 'Manual review', flag: 'Flagged', risk: 'Any risk', 'risk-art': 'ART risk', 'risk-aht': 'AHT risk' };
+  const makeNav = () => ({ keys: reviewable.map(resultKey), label: currentJob?.scorecard === true && resultFilter !== 'all' ? (filterNames[resultFilter] || '') : '' });
+  async function openComparison(result, fromList = false, nav = null) {
+    setComparison({ result, fromList, nav, loading: true, conversation: null, error: '' });
     try {
       const response = await request('conversation-view', { conversationId: result.conversationId, resultId: result.id });
-      setComparison((current) => current?.result === result ? { result, fromList, loading: false, conversation: response.conversation, error: '', translationStatus:'loading', translations:{} } : current);
+      setComparison((current) => current?.result === result ? { result, fromList, nav, loading: false, conversation: response.conversation, error: '', translationStatus:'loading', translations:{} } : current);
       // Load the transcript first; translation runs in the background. Ignore
       // responses from a modal that has since closed or switched conversations.
       request('translate-transcript', {conversationId:result.conversationId}).then((translated) => {
@@ -2853,7 +2892,7 @@ export default function Audits() {
         setComparison((current) => current?.result === result ? {...current, translationStatus:'failed'} : current);
       });
     } catch (err) {
-      setComparison((current) => current?.result === result ? { result, fromList, loading: false, conversation: null, error: err.message } : current);
+      setComparison((current) => current?.result === result ? { result, fromList, nav, loading: false, conversation: null, error: err.message } : current);
     }
   }
 
@@ -3708,7 +3747,7 @@ export default function Audits() {
                         <div key={rk} data-rk={rk} className={`rc-wrap${lastViewed === rk ? ' rc-last' : ''}`}>
                           <ResultCard request={request}
                             result={result}
-                            onCompare={(r) => openComparison(r, true)}
+                            onCompare={(r) => openComparison(r, true, makeNav())}
                             onRetry={data?.access?.canRun ? retryConversation : null}
                           />
                         </div>
@@ -4430,7 +4469,7 @@ export default function Audits() {
         onClose={closeComparison}
         onStep={stepComparison}
         onReaudit={data?.access?.canRun ? reauditFromModal : null}
-        stepInfo={comparison?.fromList ? (() => { const i = reviewable.findIndex((r) => resultKey(r) === resultKey(comparison.result)); return { index: i, total: reviewable.length }; })() : null}
+        stepInfo={comparison?.fromList && comparison.nav ? (() => { const keys = comparison.nav.keys; return { index: keys.indexOf(resultKey(comparison.result)), total: keys.length, label: comparison.nav.label }; })() : null}
         onSubmitDispute={submitAuditDispute}
         onReviewDispute={reviewAuditDispute}
         onEditScore={editAuditScore}
