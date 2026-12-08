@@ -378,6 +378,7 @@ export default async function handler(req, res) {
   let access;
   let usedGroqKeyLabel = null;
   let usedGroqKey = null;
+  let directFailure = null;
   let partialAnswerRetryAttempted = false;
   let partialAnswerRetrySucceeded = false;
   let citationMappingRecovered = false;
@@ -442,7 +443,7 @@ export default async function handler(req, res) {
       const completedAt = new Date().toISOString();
       const durationMs = Date.now() - started;
       await logActivity({ success: !failed, metadata: { status: failed ? 'failed' : 'completed', stage: failed ? requestMetadata.stage : 'Finished', completedAt, durationMs, ...(body.error ? { error: body.error } : {}), ...(body.answer ? { answer: body.answer } : {}), ...(body.clarifyingQuestion ? { answer: body.clarifyingQuestion } : {}), ...(body.notice ? { answer: body.notice } : {}) } });
-      return sendJson({ ...body, queryLogId: requestLogId, responseMeta: { askedAt: requestMetadata.askedAt, answeredAt: completedAt, durationMs } });
+      return sendJson({ ...body, ...(directFailure ? { directFailure } : {}), queryLogId: requestLogId, responseMeta: { askedAt: requestMetadata.askedAt, answeredAt: completedAt, durationMs } });
     };
 
     const [keySettings, groqPool] = await Promise.all([getKeys(), getGroqKeys()]);
@@ -528,8 +529,8 @@ export default async function handler(req, res) {
             embed: (texts) => getEmbeddings(embeddingProvider, embeddingKey, texts),
             plan: ({ question: planQuestion, product: planProduct, modelLabel: planLabel }) => planQuestions({
               question: planQuestion, product: planProduct, modelLabel: planLabel,
-              modelNames: scopeCatalog.models.filter((item) => item.product === planProduct && ['current', 'previous', 'discovered'].includes(item.status)).map((item) => item.name).slice(0, 10),
-              complete: (messages) => geminiChatDetailed(geminiKeyPool, chatModel, messages, { timeoutMs: 8000, maxAttempts: 1 })
+              modelNames: scopeCatalog.models.filter((item) => item.product === planProduct && item.status === 'current' && !/\bFNL\b|competition|free trial/i.test(item.name)).map((item) => item.name).slice(0, 6),
+              complete: (messages) => geminiChatDetailed(geminiKeyPool, chatModel, messages, { timeoutMs: 9000, maxAttempts: 2 })
             }),
             chat: async (messages) => {
               // The stronger model gets one short attempt because it can hang under load; the configured fast model then answers well inside the 60s limit.
@@ -547,6 +548,7 @@ export default async function handler(req, res) {
             calcEvidence: okCalc.map((item) => `${item.title}\n${item.text}`),
             brand: (text) => text
           });
+          if (!direct) directFailure = 'direct path returned no answer';
           if (direct) {
             let brandRulesForDirect = [];
             try { brandRulesForDirect = await getBrandingRules(); } catch { brandRulesForDirect = []; }
@@ -580,6 +582,7 @@ export default async function handler(req, res) {
           }
         }
       } catch (error) {
+        directFailure = 'direct path error: ' + String(error?.message || error).replace(/(?:AIza|sk-)[A-Za-z0-9_-]+/g, '[redacted]').slice(0, 200);
         directError = String(error?.message || error).replace(/(?:AIza|sk-)[A-Za-z0-9_-]+/g, '[redacted]').slice(0, 300);
       }
       if (directError) await logActivity({ metadata: { stage: 'Direct answer unavailable; using standard pipeline', directError, durationMs: Date.now() - started } });
