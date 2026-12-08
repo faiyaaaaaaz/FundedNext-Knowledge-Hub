@@ -665,7 +665,8 @@ export default function Home() {
               break;
             }
             clearTimeout(progressNotice);
-            setSyncState({headline:'Waiting for the active indexing request', details:['Checking again in eight seconds.']});
+            { const waited = Math.round((Date.now() - lockSince) / 1000);
+              setSyncState({headline:'Waiting for an earlier sync request to finish', details:[`Waiting ${waited}s · another request is still using the sync queue`, 'It is released automatically, at most about a minute after it started. Nothing is lost.', 'Checking again in eight seconds.']}); }
             await wait(8000);
             continue;
           }
