@@ -1686,7 +1686,35 @@ function scorecardJumpTarget(target, timeline, metrics) {
   return note ? note.id : null;
 }
 
-function ConversationReviewModal({ state, onClose, onSubmitDispute, onReviewDispute, onEditScore, onEditScorecard, canReview }) {
+function ReviewStepper({ info, onStep }) {
+  if (!info || info.index < 0) return null;
+  const hasPrev = info.index > 0;
+  const hasNext = info.index < info.total - 1;
+  return (
+    <nav className="rv-step" aria-label="Move between conversations in this batch">
+      <button type="button" disabled={!hasPrev} onClick={() => onStep(-1)} title={hasPrev ? 'Previous conversation (←)' : 'This is the first conversation in the batch'}>
+        <span aria-hidden="true">‹</span> {hasPrev ? 'Previous' : 'No earlier'}
+      </button>
+      <span className="rv-step-count" aria-live="polite">{info.index + 1} of {info.total}</span>
+      <button type="button" disabled={!hasNext} onClick={() => onStep(1)} title={hasNext ? 'Next conversation (→)' : 'This is the last conversation in the batch'}>
+        {hasNext ? 'Next' : 'No more'} <span aria-hidden="true">›</span>
+      </button>
+    </nav>
+  );
+}
+
+function ConversationReviewModal({ state, onClose, onStep, stepInfo, onSubmitDispute, onReviewDispute, onEditScore, onEditScorecard, canReview }) {
+  useEffect(() => {
+    if (!state || !stepInfo) return undefined;
+    const onKey = (event) => {
+      const tag = (event.target && event.target.tagName) || '';
+      if (/INPUT|TEXTAREA|SELECT/.test(tag) || event.target?.isContentEditable || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.key === 'ArrowLeft' && stepInfo.index > 0) onStep(-1);
+      if (event.key === 'ArrowRight' && stepInfo.index < stepInfo.total - 1) onStep(1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [state, stepInfo, onStep]);
   const [previewImage, setPreviewImage] = useState(null);
   const [showDispute, setShowDispute] = useState(false);
   const [reason, setReason] = useState('');
@@ -1749,6 +1777,7 @@ function ConversationReviewModal({ state, onClose, onSubmitDispute, onReviewDisp
               {result.agentName} · {result.conversationId}
             </h2>
           </div>
+          <ReviewStepper info={stepInfo} onStep={onStep} />
           <div>
             <CopyConversationId value={result.conversationId} />
             <a href={conversationHref(result)} target="_blank" rel="noreferrer">
@@ -2737,11 +2766,42 @@ export default function Audits() {
     }
   }
 
-  async function openComparison(result) {
-    setComparison({ result, loading: true, conversation: null, error: '' });
+  const resultKey = (r) => String(r.id || `${r.conversationId}-${r.agentId}-${r.status}`);
+  const orderedResults = failsFirst ? [...filteredResults].sort((a, b) => Number(isFailedEvaluation(b)) - Number(isFailedEvaluation(a))) : filteredResults;
+  const reviewable = orderedResults.filter((r) => r.status === 'completed');
+  const [lastViewed, setLastViewed] = useState('');
+  function closeComparison() {
+    const current = comparison;
+    setComparison(null);
+    if (!current?.fromList) return;
+    const rk = resultKey(current.result);
+    setLastViewed(rk);
+    // Wait for the modal to unmount, then bring the row into view and wobble it.
+    setTimeout(() => {
+      const el = Array.from(document.querySelectorAll('[data-rk]')).find((node) => node.getAttribute('data-rk') === rk);
+      if (!el) return;
+      el.scrollIntoView({ block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      el.classList.remove('rc-wobble');
+      void el.offsetWidth;
+      el.classList.add('rc-wobble');
+      setTimeout(() => el.classList.remove('rc-wobble'), 1100);
+    }, 60);
+  }
+  function stepComparison(dir) {
+    if (!comparison?.fromList) return;
+    const index = reviewable.findIndex((r) => resultKey(r) === resultKey(comparison.result));
+    const next = reviewable[index + dir];
+    if (next) {
+      setLastViewed(resultKey(next));
+      openComparison(next, true);
+    }
+  }
+
+  async function openComparison(result, fromList = false) {
+    setComparison({ result, fromList, loading: true, conversation: null, error: '' });
     try {
       const response = await request('conversation-view', { conversationId: result.conversationId, resultId: result.id });
-      setComparison((current) => current?.result === result ? { result, loading: false, conversation: response.conversation, error: '', translationStatus:'loading', translations:{} } : current);
+      setComparison((current) => current?.result === result ? { result, fromList, loading: false, conversation: response.conversation, error: '', translationStatus:'loading', translations:{} } : current);
       // Load the transcript first; translation runs in the background. Ignore
       // responses from a modal that has since closed or switched conversations.
       request('translate-transcript', {conversationId:result.conversationId}).then((translated) => {
@@ -2750,7 +2810,7 @@ export default function Audits() {
         setComparison((current) => current?.result === result ? {...current, translationStatus:'failed'} : current);
       });
     } catch (err) {
-      setComparison((current) => current?.result === result ? { result, loading: false, conversation: null, error: err.message } : current);
+      setComparison((current) => current?.result === result ? { result, fromList, loading: false, conversation: null, error: err.message } : current);
     }
   }
 
@@ -3599,14 +3659,18 @@ export default function Audits() {
                       ))}
                     </div>
                   )}                  <div className="audit-result-list">
-                    {(failsFirst ? [...filteredResults].sort((a,b)=>Number(isFailedEvaluation(b))-Number(isFailedEvaluation(a))) : filteredResults).map((result) => (
-                      <ResultCard request={request}
-                        key={result.id || `${result.conversationId}-${result.agentId}-${result.status}`}
-                        result={result}
-                        onCompare={openComparison}
-                        onRetry={data?.access?.canRun ? retryConversation : null}
-                      />
-                    ))}
+                    {orderedResults.map((result) => {
+                      const rk = String(result.id || `${result.conversationId}-${result.agentId}-${result.status}`);
+                      return (
+                        <div key={rk} data-rk={rk} className={`rc-wrap${lastViewed === rk ? ' rc-last' : ''}`}>
+                          <ResultCard request={request}
+                            result={result}
+                            onCompare={(r) => openComparison(r, true)}
+                            onRetry={data?.access?.canRun ? retryConversation : null}
+                          />
+                        </div>
+                      );
+                    })}
                     {!!results.length && !filteredResults.length && (
                       <div className="empty-results">
                         <h3>No conversations match this filter</h3>
@@ -4320,7 +4384,9 @@ export default function Audits() {
       </div>
       <ConversationReviewModal
         state={comparison}
-        onClose={() => setComparison(null)}
+        onClose={closeComparison}
+        onStep={stepComparison}
+        stepInfo={comparison?.fromList ? (() => { const i = reviewable.findIndex((r) => resultKey(r) === resultKey(comparison.result)); return { index: i, total: reviewable.length }; })() : null}
         onSubmitDispute={submitAuditDispute}
         onReviewDispute={reviewAuditDispute}
         onEditScore={editAuditScore}

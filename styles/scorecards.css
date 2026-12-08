@@ -613,3 +613,29 @@ button.sx-insight:hover,button.sx-insight:focus-visible{transform:translateY(-1p
 .af-clear:hover{text-decoration:underline}
 .hx-filters{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0 0 14px}
 .scv-filters{flex-wrap:wrap}
+
+/* Review stepper (previous / next conversation in the batch) */
+.audit-comparison-modal > header { gap: 16px; }
+.rv-step { display: inline-flex; align-items: center; gap: 6px; padding: 4px; border: 1px solid var(--line-strong, rgba(255,255,255,.14)); border-radius: 999px; background: var(--surface-2, rgba(255,255,255,.04)); margin: 0 auto; }
+.rv-step button { appearance: none; border: 0; background: transparent; color: var(--ink, #e8ecf4); font: inherit; font-size: 13px; font-weight: 650; padding: 7px 14px; border-radius: 999px; cursor: pointer; transition: background .15s, color .15s, opacity .15s; white-space: nowrap; }
+.rv-step button:hover:not(:disabled) { background: var(--violet-soft, rgba(139,92,246,.18)); color: var(--violet-ink, #fff); }
+.rv-step button:focus-visible { outline: 2px solid var(--violet-3, #a78bfa); outline-offset: 1px; }
+.rv-step button:disabled { opacity: .45; cursor: default; font-weight: 550; }
+.audit-comparison-modal > header .rv-step span { font-size: 13px; letter-spacing: 0; text-transform: none; color: inherit; font-weight: 700; }
+.audit-comparison-modal > header .rv-step .rv-step-count { min-width: 64px; text-align: center; color: var(--muted, #98a2b8); font-weight: 650; font-variant-numeric: tabular-nums; }
+@media (max-width: 900px) { .rv-step button { padding: 7px 10px; } .rv-step .rv-step-count { display: none; } }
+
+/* The row you just reviewed: soft glow that stays until you open another, plus a one-off wobble */
+.rc-wrap { border-radius: 16px; transition: box-shadow .3s ease; }
+.rc-wrap.rc-last { box-shadow: 0 0 0 2px rgba(167,139,250,.75), 0 0 22px 2px rgba(167,139,250,.38); }
+.rc-wrap.rc-wobble { animation: rc-wobble 1s cubic-bezier(.36,.07,.19,.97) both; }
+@keyframes rc-wobble {
+  0% { transform: translateX(0) rotate(0); }
+  15% { transform: translateX(-7px) rotate(-.5deg); }
+  30% { transform: translateX(6px) rotate(.4deg); }
+  45% { transform: translateX(-4px) rotate(-.25deg); }
+  60% { transform: translateX(3px) rotate(.15deg); }
+  80% { transform: translateX(-1px); }
+  100% { transform: translateX(0) rotate(0); }
+}
+@media (prefers-reduced-motion: reduce) { .rc-wrap.rc-wobble { animation: none; } }
