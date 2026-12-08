@@ -10,7 +10,7 @@ import {
 } from '../../lib/server';
 import { retrieveNotices, noticesAccess } from '../../lib/notices';
 import { shouldUseLlmClarifier } from '../../lib/query-planning.mjs';
-import { answerFromArticles } from '../../lib/directAnswer.mjs';
+import { answerFromArticles, planQuestions } from '../../lib/directAnswer.mjs';
 import { authenticateExternalApiKey } from '../../lib/externalAccess';
 import {
   buildEmbeddingPlan, evidenceBudgetForTopics, focusedEvidenceExcerpt, matchingImageReading,
@@ -38,7 +38,7 @@ const ACCOUNT_SCOPES = [
 ];
 
 const SAFE_UNCONFIRMED =
-  'I’m unable to confirm this accurately right now. Please allow me some time to verify it for you.';
+  'Iâ€™m unable to confirm this accurately right now. Please allow me some time to verify it for you.';
 const VALID_COVERAGE = new Set(['answered', 'partial', 'not_confirmed']);
 const CORE_GUARDRAILS =
   '\n\nNON-OVERRIDABLE QUALITY RULES:\n' +
@@ -54,8 +54,8 @@ const CORE_GUARDRAILS =
   '- Use plain text only. Do not use Markdown, bold text, italics, headings, asterisks, underscores, or decorative symbols.\n' +
   '- Keep paragraphs short and separated by one blank line. Use simple numbered steps only when a sequence is genuinely needed.\n' +
   '- For a multi-part question, answer every part supported by direct evidence and say only that the specific unsupported part needs checking.\n' +
-  '- Explain before concluding: state the governing rule and why it applies to the customer’s described facts, then give the practical result. Never open with a bare prohibition when the reason is available.\n' +
-  '- Sound like a thoughtful support specialist, not a verdict generator. Connect related points, avoid repeating the same conclusion for every account size, and never produce a robotic chain of “needs checking” sentences.\n' +
+  '- Explain before concluding: state the governing rule and why it applies to the customerâ€™s described facts, then give the practical result. Never open with a bare prohibition when the reason is available.\n' +
+  '- Sound like a thoughtful support specialist, not a verdict generator. Connect related points, avoid repeating the same conclusion for every account size, and never produce a robotic chain of â€œneeds checkingâ€ sentences.\n' +
   '- When a detail depends on an Account model, payout option, purchase date, region, or platform the customer did not identify, name that missing detail and ask one focused clarification. Do not imply the policy itself is unknowable.\n' +
   `- Reply exactly "${SAFE_UNCONFIRMED}" only when direct evidence supports none of the requested parts.\n` +
   '- Factual numbers, dates, percentages, time periods, and conditions must be directly supported by the selected FAQ evidence.\n' +
@@ -73,7 +73,7 @@ function keywords(question) {
 }
 
 function detectScope(question) {
-  const normalized = String(question).toLowerCase().replace(/[–—]/g, '-');
+  const normalized = String(question).toLowerCase().replace(/[â€“â€”]/g, '-');
   const aliases = [
     { scope: 'stellar 1-step', phrases: ['stellar 1-step', 'stellar 1 step', 'stellar one-step', 'stellar one step', 'stellar phase 1', 'stellar phase one'] },
     { scope: 'stellar 2-step', phrases: ['stellar 2-step', 'stellar 2 step', 'stellar two-step', 'stellar two step', 'stellar phase 2', 'stellar phase two'] }
@@ -92,41 +92,41 @@ function cleanAnswer(raw) {
     // Private transport fields are parsed by the API below. If a provider puts
     // the block inside its prose, remove the entire trailing block before any
     // customer-facing formatting is applied.
-    .replace(/\n\s*(?:[-*•]\s*)?(?:\*{0,2})?(?:SOURCES?|CONFIDENCE|SEGMENTS?|COVERAGE|NOTICE[\s_-]*CONFLICT)(?:\*{0,2})?\s*[:：][\s\S]*$/i, '')
+    .replace(/\n\s*(?:[-*â€¢]\s*)?(?:\*{0,2})?(?:SOURCES?|CONFIDENCE|SEGMENTS?|COVERAGE|NOTICE[\s_-]*CONFLICT)(?:\*{0,2})?\s*[:ï¼š][\s\S]*$/i, '')
     // Normalize every exotic Unicode space (narrow/thin/no-break etc.) to a
     // plain space. Models often emit these around times and units ("6:00 AM",
     // "GMT+3"), which render cramped and paste badly when copied.
     .replace(/[\u00A0\u1680\u2000-\u200B\u202F\u205F\u2060\u3000\uFEFF]/g, ' ')
     // Convert/strip LaTeX math markup that some models emit (\frac, \text, \[ \]).
-    // Resolve inner commands (\text, \times…) first so \frac's braces are simple.
+    // Resolve inner commands (\text, \timesâ€¦) first so \frac's braces are simple.
     .replace(/\\(?:text|mathrm|mathbf|operatorname)\s*\{([^{}]*)\}/g, '$1')
-    .replace(/\\times/g, '×').replace(/\\cdot/g, '×').replace(/\\div/g, '÷')
-    .replace(/\\approx/g, '≈').replace(/\\leq?\b/g, '≤').replace(/\\geq?\b/g, '≥').replace(/\\pm/g, '±')
-    .replace(/\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, '($1) ÷ ($2)')
+    .replace(/\\times/g, 'Ã—').replace(/\\cdot/g, 'Ã—').replace(/\\div/g, 'Ã·')
+    .replace(/\\approx/g, 'â‰ˆ').replace(/\\leq?\b/g, 'â‰¤').replace(/\\geq?\b/g, 'â‰¥').replace(/\\pm/g, 'Â±')
+    .replace(/\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, '($1) Ã· ($2)')
     .replace(/\\left|\\right/g, '').replace(/\\[,;!]/g, ' ').replace(/\\(?:quad|qquad)/g, '  ')
     .replace(/\\\[|\\\]|\\\(|\\\)/g, ' ').replace(/\\\\/g, ' ')
     .replace(/\\[a-zA-Z]+/g, '').replace(/[{}]/g, '')
-    .replace(/^\s*(?:[-*•]\s*)?(?:\*{0,2})?SOURCES?(?:\*{0,2})?\s*[:：].*$/gim, '')
-    .replace(/^\s*(?:[-*•]\s*)?(?:\*{0,2})?CONFIDENCE(?:\*{0,2})?\s*[:：].*$/gim, '')
-    .replace(/^\s*(?:[-*•]\s*)?(?:\*{0,2})?SEGMENTS?(?:\*{0,2})?\s*[:：].*$/gim, '')
-    .replace(/^\s*(?:[-*•]\s*)?(?:\*{0,2})?COVERAGE(?:\*{0,2})?\s*[:：].*$/gim, '')
-    .replace(/^\s*(?:[-*•]\s*)?(?:\*{0,2})?NOTICE[\s_-]*CONFLICT(?:\*{0,2})?\s*[:：].*$/gim, '')
+    .replace(/^\s*(?:[-*â€¢]\s*)?(?:\*{0,2})?SOURCES?(?:\*{0,2})?\s*[:ï¼š].*$/gim, '')
+    .replace(/^\s*(?:[-*â€¢]\s*)?(?:\*{0,2})?CONFIDENCE(?:\*{0,2})?\s*[:ï¼š].*$/gim, '')
+    .replace(/^\s*(?:[-*â€¢]\s*)?(?:\*{0,2})?SEGMENTS?(?:\*{0,2})?\s*[:ï¼š].*$/gim, '')
+    .replace(/^\s*(?:[-*â€¢]\s*)?(?:\*{0,2})?COVERAGE(?:\*{0,2})?\s*[:ï¼š].*$/gim, '')
+    .replace(/^\s*(?:[-*â€¢]\s*)?(?:\*{0,2})?NOTICE[\s_-]*CONFLICT(?:\*{0,2})?\s*[:ï¼š].*$/gim, '')
     // Some providers wrap a multiline SOURCES value onto its own bullet. It is
     // transport metadata, not part of the customer-facing answer.
-    .replace(/^\s*[-•]\s*\d+(?:\s*,\s*\d+)+\s*$/gm, '')
+    .replace(/^\s*[-â€¢]\s*\d+(?:\s*,\s*\d+)+\s*$/gm, '')
     .replace(/\s*\((?:Excerpt|Source)\s*\d+\)/gi, '')
     .replace(/\b(?:Excerpt|Source)\s*\d+\b/gi, '')
-    .replace(/[\[{(]?\d+†L\d+(?:\s*[-–]\s*L?\d+)?[\]})]?/g, '')
-    .replace(/【[^】]*】/g, '')
-    // Convert a "*" used as multiplication into × BEFORE emphasis handling, so
+    .replace(/[\[{(]?\d+â€ L\d+(?:\s*[-â€“]\s*L?\d+)?[\]})]?/g, '')
+    .replace(/ã€[^ã€‘]*ã€‘/g, '')
+    // Convert a "*" used as multiplication into Ã— BEFORE emphasis handling, so
     // "2,000 * 0.02" isn't mistaken for italics and eaten. Only asterisks flanked
-    // by spaces or sitting between digits qualify — markdown emphasis (*word*,
+    // by spaces or sitting between digits qualify â€” markdown emphasis (*word*,
     // **bold**) and line-start bullets ("* item") are never space-flanked, so
     // they are left untouched.
-    .replace(/(\d)\s*\*\s*(?=\d)/g, '$1 × ')
-    .replace(/[ \t]\*[ \t]/g, ' × ')
+    .replace(/(\d)\s*\*\s*(?=\d)/g, '$1 Ã— ')
+    .replace(/[ \t]\*[ \t]/g, ' Ã— ')
     // Remove inline bracketed citation markers like [3], [8], [3, 8], [3-5].
-    .replace(/\s*\[\s*\d+(?:\s*[,–-]\s*\d+)*\s*\]/g, '')
+    .replace(/\s*\[\s*\d+(?:\s*[,â€“-]\s*\d+)*\s*\]/g, '')
     .replace(/\*\*([^*\n]+)\*\*/g, '$1')
     .replace(/__([^_\n]+)__/g, '$1')
     .replace(/\*([^*\n]+)\*/g, '$1')
@@ -141,7 +141,7 @@ function cleanAnswer(raw) {
   // Reword internal evidence references without discarding supported paragraphs.
   answer = answer.replace(/(?:the\s+FAQ|the\s+knowledge\s*base|the\s+provided\s+(?:FAQ\s+)?(?:excerpts?|context|information))\s+(?:does\s+not|doesn't)\s+(?:mention|specify|confirm)\b/gi, 'I still need to confirm')
     .replace(/(\d)[ \t]+%/g, '$1%')
-    .replace(/([$€£]\s*\d[\d,.]*)[ \t]+([KMB])\b/g, '$1$2');
+    .replace(/([$â‚¬Â£]\s*\d[\d,.]*)[ \t]+([KMB])\b/g, '$1$2');
   return answer || SAFE_UNCONFIRMED;
 }
 
@@ -183,7 +183,7 @@ function conciseQuestionLabel(text) {
   const cleaned = String(text || '').replace(/[*_#]+/g, ' ').replace(/\s+/g, ' ').trim();
   const questions = cleaned.match(/[^.!?]{8,}[?]/g);
   const label = questions?.length ? questions[questions.length - 1].trim() : cleaned;
-  return label.length > 240 ? `${label.slice(0, 237).trim()}…` : label;
+  return label.length > 240 ? `${label.slice(0, 237).trim()}â€¦` : label;
 }
 
 function coverageFromDraft(raw, expectedCount) {
@@ -451,12 +451,12 @@ export default async function handler(req, res) {
     // Groq key pool for rotation; a single primary key powers the small helper
     // calls (query clarify, calculator extraction, grounding check).
     const groqPrimary = groqKey || (groqPool[0] && groqPool[0].key) || null;
-    // Groq→GPT automatic fallback is allowed ONLY for the master admin / creator.
+    // Groqâ†’GPT automatic fallback is allowed ONLY for the master admin / creator.
     const canFallback = access.role === 'admin' ? adminAutoFallback : normalUserGptFallback;
 
     // Run the deterministic calculator over the (possibly mixed) message.
-    // - Pure calculation(s) with no other question → answer exactly, here.
-    // - Mixed (calc + policy) → keep the exact results and merge them into the
+    // - Pure calculation(s) with no other question â†’ answer exactly, here.
+    // - Mixed (calc + policy) â†’ keep the exact results and merge them into the
     //   FAQ answer below as authoritative evidence, so every part is answered.
     await logActivity({ provider: chatProvider, model: chatModel, metadata: { stage: 'Checking calculations', durationMs: Date.now() - started } });
     const calc = await runCalculators({ question, provider: chatProvider, model: chatModel, openaiKey, groqKey: groqPrimary });
@@ -487,8 +487,8 @@ export default async function handler(req, res) {
     const embeddingKey = embeddingProvider === 'gemini' ? geminiKeys : openaiKey;
     const hasEmbeddingKey = embeddingProvider === 'gemini' ? (geminiKeys && geminiKeys.length > 0) : !!openaiKey;
     if (!hasEmbeddingKey) return res.status(400).json({ error: `No ${embeddingProvider === 'gemini' ? 'Gemini' : 'OpenAI'} embedding key is saved yet. Add it in Admin.` });
-    if (chatProvider === 'groq' && !groqPool.length && !groqPrimary) return res.status(400).json({ error: 'Groq is selected, but no Groq key is saved. Add one in Admin → Groq keys.' });
-    if (chatProvider === 'gemini' && !(geminiKeyPool && geminiKeyPool.length)) return res.status(400).json({ error: 'Gemini is selected, but no Gemini keys are saved. Add them in Admin → Gemini API keys.' });
+    if (chatProvider === 'groq' && !groqPool.length && !groqPrimary) return res.status(400).json({ error: 'Groq is selected, but no Groq key is saved. Add one in Admin â†’ Groq keys.' });
+    if (chatProvider === 'gemini' && !(geminiKeyPool && geminiKeyPool.length)) return res.status(400).json({ error: 'Gemini is selected, but no Gemini keys are saved. Add them in Admin â†’ Gemini API keys.' });
 
     const sb = supabaseAdmin();
     // These independent reads can run while scope validation and retrieval are
@@ -526,6 +526,11 @@ export default async function handler(req, res) {
           const direct = await answerFromArticles({
             sb, question, product: selectedProduct, modelLabel,
             embed: (texts) => getEmbeddings(embeddingProvider, embeddingKey, texts),
+            plan: ({ question: planQuestion, product: planProduct, modelLabel: planLabel }) => planQuestions({
+              question: planQuestion, product: planProduct, modelLabel: planLabel,
+              modelNames: scopeCatalog.models.filter((item) => item.product === planProduct && ['current', 'previous', 'discovered'].includes(item.status)).map((item) => item.name).slice(0, 10),
+              complete: (messages) => geminiChatDetailed(geminiKeyPool, chatModel, messages, { timeoutMs: 8000, maxAttempts: 1 })
+            }),
             chat: async (messages) => {
               // The stronger model gets one short attempt because it can hang under load; the configured fast model then answers well inside the 60s limit.
               try { return await tracedAnswerCall(null, directModel, messages, null, geminiKeyPool, { timeoutMs: 20000, maxAttempts: 1 }); }
@@ -551,7 +556,7 @@ export default async function handler(req, res) {
             const queryLogId = await logActivity({
               actorRole: access.role, sessionId: access.sessionId, userName: access.name, userEmail: access.email, authProvider: access.authProvider,
               questionWordCount: wordCount(question), eventType: 'query', provider: 'gemini',
-              model: `${directModel} · Scope: ${selectedProduct.toUpperCase()}/${selectedModelFromUi?.name || 'All models'}`,
+              model: `${directModel} Â· Scope: ${selectedProduct.toUpperCase()}/${selectedModelFromUi?.name || 'All models'}`,
               inputTokens, outputTokens, estimatedCost: estimateCost('gemini', directModel, inputTokens, outputTokens), success: true,
               metadata: {
                 status: 'complete', stage: 'Completed', engine: 'direct-articles-v1', confidence: direct.confidence, confidenceLabel: direct.confidenceLabel,
@@ -623,8 +628,8 @@ export default async function handler(req, res) {
     if (personalAllocation && !selectedModel) {
       return res.status(200).json({
         scopeNotice: true,
-        noticeTitle: 'Select the customer’s Account model first',
-        notice: 'The maximum allocation differs by Account model. Choose the applicable model above, then ask the question again; the assistant may also confirm the customer’s country because regional allocation limits can apply.'
+        noticeTitle: 'Select the customerâ€™s Account model first',
+        notice: 'The maximum allocation differs by Account model. Choose the applicable model above, then ask the question again; the assistant may also confirm the customerâ€™s country because regional allocation limits can apply.'
       });
     }
     const directScopedQuestion = !!scope &&
@@ -636,7 +641,7 @@ export default async function handler(req, res) {
         needsClarification: true,
         originalQuestion: question,
         clarifyingQuestion: 'Which country is the customer registered in?',
-        clarificationReason: 'The country is needed because FundedNext’s maximum CFD allocation can be lower in specific regions, and U.S. Match-Trader conditions can differ.',
+        clarificationReason: 'The country is needed because FundedNextâ€™s maximum CFD allocation can be lower in specific regions, and U.S. Match-Trader conditions can differ.',
         choices: [
           { value: 'Standard allocation country', label: 'Another country', description: 'The customer is not in a specially restricted country and is not using the U.S. exception.' },
           { value: 'Restricted allocation country: Cambodia, Mongolia, Slovakia, Slovenia, Taiwan, Ukraine, Czech Republic, or Pakistan', label: 'Listed restricted country', description: 'The customer is registered in one of the countries listed here.' },
@@ -739,7 +744,7 @@ export default async function handler(req, res) {
         clarificationReason: 'Eligibility, request processing, and funds arrival follow different FAQ rules and timelines.',
         choices: [
           { value: 'Eligibility timing', label: 'When I become eligible', description: 'Check when the Account can request a Performance Reward.' },
-          { value: 'Request processing time', label: 'After I submit a request', description: 'Check FundedNext’s request-processing stage.' },
+          { value: 'Request processing time', label: 'After I submit a request', description: 'Check FundedNextâ€™s request-processing stage.' },
           { value: 'Funds arrival time', label: 'After the request is processed', description: 'Check arrival time for the selected payout method.' },
           { value: 'Full overview', label: 'Explain the full timeline', description: 'Compare eligibility, request processing, and funds arrival.' }
         ]
@@ -802,8 +807,8 @@ export default async function handler(req, res) {
       .catch(() => ({ matches: [], escalations: [], rejected: [] }));
 
     const DEFAULT_PAYOUT_INTERPRETATIONS = [
-      'Payout eligibility and timing — this depends on the Account model / trading cycle',
-      'How long processing takes after a payout request — the 24-hour Brand Promise',
+      'Payout eligibility and timing â€” this depends on the Account model / trading cycle',
+      'How long processing takes after a payout request â€” the 24-hour Brand Promise',
       'How long funds take to arrive by withdrawal method'
     ];
     const interpretations = clarity?.interpretations?.length
@@ -1067,21 +1072,21 @@ export default async function handler(req, res) {
       // Competition is a distinct event account. Competition-specific rules must
       // come from evidence that explicitly names Competition. However, product-wide
       // CFD policy articles (those that name NO specific Account model) apply to
-      // Competition too — for foundational rules like loss limits, trading hour
+      // Competition too â€” for foundational rules like loss limits, trading hour
       // restrictions, or global eligibility that span all CFD account types.
       if (selectedModel.slug === 'competition') {
         const explicitlyCompetition = override?.model === 'competition' || /\bcompetition\b/i.test(`${blob}\n${articleUrl}`);
         if (!explicitlyCompetition) {
           const namedInProduct = mentioned.filter((m) => m.product === selectedProduct);
           if (namedInProduct.length > 0) {
-            // Names a different model (e.g., Stellar 1-Step) — reject it.
+            // Names a different model (e.g., Stellar 1-Step) â€” reject it.
             rejectedEvidence.push({ id: item.article_id, title: item.article_title, url: item.article_url, reason: `Evidence does not explicitly apply to Competition (names: ${namedInProduct.map((m) => m.slug).join(', ')})`, similarity: Number(item.similarity || 0), rank: Number(item._rank || 0) });
             return false;
           }
-          // Product-wide CFD policy (no specific model named) — allow as supplemental evidence.
+          // Product-wide CFD policy (no specific model named) â€” allow as supplemental evidence.
         }
       }
-      const normalizedTitle = String(item.article_title || '').toLowerCase().replace(/[–—]/g, '-');
+      const normalizedTitle = String(item.article_title || '').toLowerCase().replace(/[â€“â€”]/g, '-');
       if (selectedModel.slug === 'stellar-1-step' && /\b(?:2-step|2 step|two-step|two step)\b/.test(normalizedTitle) && !/\b(?:stellar\s+)?(?:1-step|1 step|one-step|one step)\b/.test(normalizedTitle)) {
         rejectedEvidence.push({ id: item.article_id, title: item.article_title, url: item.article_url, reason: 'FAQ title says 2-Step; question requires Stellar 1-Step', similarity: Number(item.similarity || 0), rank: Number(item._rank || 0) });
         return false;
@@ -1111,7 +1116,7 @@ export default async function handler(req, res) {
       await logActivity({
         actorRole: access.role, sessionId: access.sessionId, userName: access.name, userEmail: access.email,
         authProvider: access.authProvider, questionWordCount: wordCount(question), eventType: 'query', success: true,
-        model: `No answer · Scope: ${selectedProduct.toUpperCase()}/${selectedModel?.name || 'All models'}`,
+        model: `No answer Â· Scope: ${selectedProduct.toUpperCase()}/${selectedModel?.name || 'All models'}`,
         metadata: { question, questionPreview: question.slice(0, 180), selectedProduct, selectedModel: selectedModel?.slug || 'all', selectedScopeLabel: target, sourceCount: 0, reason: 'No evidence inside selected product scope', interpretation: interpretationLog, evidenceTrail: { candidateCountBeforeScope, acceptedCandidateCount: 0, rejected: rejectedEvidence.slice(0, 30), selectedForAnswer: [] }, durationMs: Date.now() - started, questionTruncated: false, answerTruncated: false }
       });
       return res.status(200).json({
@@ -1343,7 +1348,7 @@ export default async function handler(req, res) {
       await logActivity({
         actorRole: access.role, sessionId: access.sessionId, userName: access.name, userEmail: access.email,
         authProvider: access.authProvider, questionWordCount: wordCount(question), eventType: 'query', success: true,
-        model: `No answer · Scope: ${selectedProduct.toUpperCase()}/${selectedModel?.name || 'All models'}`,
+        model: `No answer Â· Scope: ${selectedProduct.toUpperCase()}/${selectedModel?.name || 'All models'}`,
         metadata: { question, questionPreview: question.slice(0, 180), selectedProduct, selectedModel: selectedModel?.slug || 'all', selectedScopeLabel: selectedModel?.name || `All ${selectedProduct.toUpperCase()} models`, sourceCount: 0, reason: competitionMinimumQuestion ? 'No direct Competition minimum-trading evidence' : 'No eligible evidence after retrieval', interpretation: interpretationLog, evidenceTrail: { candidateCountBeforeScope, acceptedCandidateCount: candidates.length, rejected: rejectedEvidence.slice(0, 40), selectedForAnswer: [] }, durationMs: Date.now() - started }
       });
       return res.status(200).json({
@@ -1548,14 +1553,14 @@ export default async function handler(req, res) {
     const multiPartText = multiPart
       ? '\n\nThis question has several parts. Answer them in this exact order and do not merge topics:\n' +
         topicPlan.map((topic, index) => `${index + 1}. ${topic.question}`).join('\n') +
-        '\nOrganize the reply into a small number of natural, descriptive sections by subject (for example EA use, trade management, risk limits, and Performance Rewards). Explain the governing rule before the result, then answer related questions together without repeating the same conclusion. Use bullets only where they make a dense list easier to scan. For an unsupported part, identify the exact missing customer detail or missing policy fact; do not repeat a generic “needs checking” line and do not defer the entire answer.'
+        '\nOrganize the reply into a small number of natural, descriptive sections by subject (for example EA use, trade management, risk limits, and Performance Rewards). Explain the governing rule before the result, then answer related questions together without repeating the same conclusion. Use bullets only where they make a dense list easier to scan. For an unsupported part, identify the exact missing customer detail or missing policy fact; do not repeat a generic â€œneeds checkingâ€ line and do not defer the entire answer.'
       : '';
-    // Exact computed results are provided as evidence — reproduce them verbatim.
+    // Exact computed results are provided as evidence â€” reproduce them verbatim.
     const calcMergeText = calcResults.length
-      ? '\n\nParts of this question are calculations. The evidence items titled "Trade Calculator" are EXACT computed results — reproduce their formula and final figures verbatim for those parts and do NOT recompute them. Answer the remaining parts from the FAQ evidence. Cover every part.'
+      ? '\n\nParts of this question are calculations. The evidence items titled "Trade Calculator" are EXACT computed results â€” reproduce their formula and final figures verbatim for those parts and do NOT recompute them. Answer the remaining parts from the FAQ evidence. Cover every part.'
       : '';
-    const formatText = '\n\nWrite all formulas and math in plain text using × ÷ + − = and parentheses. Never use LaTeX or markup such as \\frac, \\text, \\[, \\], or any backslash command.';
-    const groundingText = '\n\nGROUNDING: Base your answer on the FAQ evidence above and prefer it over prior knowledge. If the evidence only partially covers the question, answer the part it supports and briefly note what is uncertain — you do not need to refuse the whole answer. Only decline (set CONFIDENCE to 0 and SOURCES to none) if the evidence contains essentially nothing relevant to the question. Do not state specific rules, numbers, or permissions that are absent from the evidence, and do not cite a source that does not contain the claim. If the evidence provides a percentage, ratio, or formula rule, you may apply it to specific numbers the customer stated (e.g., calculating 5% of $15,000) — this IS evidence-supported and you must cite the source that states the rule.';
+    const formatText = '\n\nWrite all formulas and math in plain text using Ã— Ã· + âˆ’ = and parentheses. Never use LaTeX or markup such as \\frac, \\text, \\[, \\], or any backslash command.';
+    const groundingText = '\n\nGROUNDING: Base your answer on the FAQ evidence above and prefer it over prior knowledge. If the evidence only partially covers the question, answer the part it supports and briefly note what is uncertain â€” you do not need to refuse the whole answer. Only decline (set CONFIDENCE to 0 and SOURCES to none) if the evidence contains essentially nothing relevant to the question. Do not state specific rules, numbers, or permissions that are absent from the evidence, and do not cite a source that does not contain the claim. If the evidence provides a percentage, ratio, or formula rule, you may apply it to specific numbers the customer stated (e.g., calculating 5% of $15,000) â€” this IS evidence-supported and you must cite the source that states the rule.';
     const policyPrecisionText = (requestedRuleIntent.hedging || requestedRuleIntent.copyTrading)
       ? '\n\nPOLICY PRECISION: Keep these concepts separate. Ordinary hedging within one account and hedging/group hedging across multiple accounts are different rules. Never say hedging is broadly prohibited when the evidence allows it within the same account. Same-direction matching trades between accounts owned by different people are copy trading or coordinated trading, not hedging; opposite positions across multiple accounts are hedging/group hedging. Prefer the detailed restricted-strategies article over a shorter summary list when both are supplied.'
       : '';
@@ -1563,7 +1568,7 @@ export default async function handler(req, res) {
     // size, risk), push the model to use the calculator formulas that are in the
     // evidence and to ask for any missing number rather than assuming it.
     const calcText = concepts.groups.includes('calculator')
-      ? '\n\nThis is a calculation question. If the FAQ evidence includes a Trade Calculator formula, use it: state the formula, then plug in the numbers. If a required value is missing (for example the current price, or the account/instrument leverage), give the formula and ask for that value instead of assuming it. Do not merge a calculation with a separate account limit — present them as distinct points.'
+      ? '\n\nThis is a calculation question. If the FAQ evidence includes a Trade Calculator formula, use it: state the formula, then plug in the numbers. If a required value is missing (for example the current price, or the account/instrument leverage), give the formula and ask for that value instead of assuming it. Do not merge a calculation with a separate account limit â€” present them as distinct points.'
       : '';
     const emotion = clarity?.emotion || 'neutral';
     const empathyText = emotion === 'neutral'
@@ -1845,7 +1850,7 @@ export default async function handler(req, res) {
     }
     draftCoverage = coverageFromDraft(raw, topicPlan.length);
     allDraftTopicsUnconfirmed = !!draftCoverage?.length && draftCoverage.every((status) => status === 'not_confirmed');
-    let sourceLine = raw.match(/(?:\*\*)?SOURCES(?:\*\*)?[ \t]*:[ \t]*(?:\r?\n[ \t]*[-•]?[ \t]*)?([^\r\n]*)/i);
+    let sourceLine = raw.match(/(?:\*\*)?SOURCES(?:\*\*)?[ \t]*:[ \t]*(?:\r?\n[ \t]*[-â€¢]?[ \t]*)?([^\r\n]*)/i);
     const citationCoverage = (draft) => {
       const text = cleanAnswer(draft);
       if (text === SAFE_UNCONFIRMED || !text.trim()) return { complete: true, groups: [] };
@@ -1870,13 +1875,13 @@ export default async function handler(req, res) {
         ];
         try {
           const retried = await runAnswerRecovery(retryMessages);
-          const retrySources = retried.content.match(/(?:\*\*)?SOURCES(?:\*\*)?[ \t]*:[ \t]*(?:\r?\n[ \t]*[-•]?[ \t]*)?([^\r\n]*)/i);
+          const retrySources = retried.content.match(/(?:\*\*)?SOURCES(?:\*\*)?[ \t]*:[ \t]*(?:\r?\n[ \t]*[-â€¢]?[ \t]*)?([^\r\n]*)/i);
           if (parseNumbers(retrySources).length && citationCoverage(retried.content).complete) { completion = retried; raw = retried.content; sourceLine = retrySources; }
         } catch (retryError) {
           if (isLimit(retryError) && canFallback) {
             try {
               const retried = await runConfiguredFallback(retryMessages);
-              const retrySources = retried?.content?.match(/(?:\*\*)?SOURCES(?:\*\*)?[ \t]*:[ \t]*(?:\r?\n[ \t]*[-•]?[ \t]*)?([^\r\n]*)/i);
+              const retrySources = retried?.content?.match(/(?:\*\*)?SOURCES(?:\*\*)?[ \t]*:[ \t]*(?:\r?\n[ \t]*[-â€¢]?[ \t]*)?([^\r\n]*)/i);
               if (parseNumbers(retrySources).length && citationCoverage(retried.content).complete) { completion = retried; raw = retried.content; sourceLine = retrySources; answerProvider = fallbackProvider; usedFallback = true; }
             } catch { /* retain the original answer when all providers fail */ }
           }
@@ -1895,7 +1900,7 @@ export default async function handler(req, res) {
       const positions = terms.map((term) => lower.indexOf(term)).filter((position) => position >= 0);
       const hit = positions.length ? Math.min(...positions) : 0;
       const start = Math.max(0, hit - 180);
-      return `${start ? '…' : ''}${content.slice(start, start + 900).trim()}${start + 900 < content.length ? '…' : ''}`;
+      return `${start ? 'â€¦' : ''}${content.slice(start, start + 900).trim()}${start + 900 < content.length ? 'â€¦' : ''}`;
     };
     const sourceKind = (item) => item?._sourceKind || (noticeMetaByAid[item?.article_id] ? 'notice' : String(item?.article_id || '').startsWith('snippet:') ? 'correction' : String(item?.article_id || '').startsWith('calc:') ? 'calculator' : String(item?.article_id || '').startsWith('kb:') ? 'internal' : 'faq');
     const sourceRecord = (item) => {
@@ -1979,7 +1984,7 @@ export default async function handler(req, res) {
     }
 
     // Per-paragraph attribution: map each answer paragraph to the source(s) that
-    // support it, so the UI can show which FAQ backs which part. Fully optional —
+    // support it, so the UI can show which FAQ backs which part. Fully optional â€”
     // if the model's mapping doesn't line up with the paragraphs, we skip it.
     let segments = null;
     const segLine = raw.match(/(?:\*\*)?SEGMENTS?(?:\*\*)?\s*:\s*([^\n]*)/i);
@@ -2195,7 +2200,7 @@ export default async function handler(req, res) {
     if (multiPart && sources.length < topicPlan.length) confidenceReasons.push({ code: 'partial_coverage', label: 'Some question parts have limited source coverage', impact: 'down' });
     if (groundingScore != null && groundingScore < 65) confidenceReasons.push({ code: 'grounding_reduced', label: `Grounding verification scored ${groundingScore}%`, impact: 'down' });
     if (groundingScore != null && groundingScore >= 85) confidenceReasons.push({ code: 'grounding_strong', label: `Grounding verification scored ${groundingScore}%`, impact: 'up' });
-    if (citationMappingRecovered) confidenceReasons.push({ code: 'citation_map_recovered', label: 'Paragraph citations were recovered from the answer’s declared source list', impact: 'down' });
+    if (citationMappingRecovered) confidenceReasons.push({ code: 'citation_map_recovered', label: 'Paragraph citations were recovered from the answerâ€™s declared source list', impact: 'down' });
 
     const usage = completion.usage || {};
     const inputTokens = Number(usage.prompt_tokens || usage.input_tokens || 0);
@@ -2209,7 +2214,7 @@ export default async function handler(req, res) {
       questionWordCount: wordCount(question),
       eventType: 'query',
       provider: answerProvider,
-      model: `${usedFallback ? fallbackModel : chatModel}${usedGroqKeyLabel ? ` · Key: ${usedGroqKeyLabel}` : ''} · Scope: ${selectedProduct.toUpperCase()}/${selectedModel?.name || 'All models'}`,
+      model: `${usedFallback ? fallbackModel : chatModel}${usedGroqKeyLabel ? ` Â· Key: ${usedGroqKeyLabel}` : ''} Â· Scope: ${selectedProduct.toUpperCase()}/${selectedModel?.name || 'All models'}`,
       inputTokens,
       outputTokens,
       estimatedCost: estimateCost(answerProvider, chatModel, inputTokens, outputTokens),
