@@ -505,6 +505,7 @@ function BatchRerunPanel({ run, onCancel, onRetry, onDismiss, onOpen }) {
         </div>
       </div>
       <div className="rerun-bar" aria-hidden="true"><i style={{ width: `${percent}%` }} /></div>
+      {run.running && (run.pauseUntil || 0) > now ? <p className="rerun-now">The AI provider asked for a short pause. Waiting about {Math.max(1, Math.ceil((run.pauseUntil - now) / 1000))}s, then the affected conversations are tried again automatically.</p> : null}
       {run.running && run.current.length ? <p className="rerun-now">Auditing now: {run.current.map((item) => item.agentName || item.conversationId).join(', ')}</p> : null}
       {run.running && !run.current.length && run.items.length === 0 ? <p className="rerun-now">Starting. The first results usually take about half a minute.</p> : null}
       {!run.running || done.length ? (
@@ -2950,7 +2951,19 @@ export default function Audits() {
         const label = { id: String(target.id), conversationId: target.conversationId, agentName: target.agentName };
         run.current.push(label); publish();
         try {
-          const response = await request('reaudit-result', { resultId: target.id, batch: true });
+          // When the AI provider is cooling down, every worker waits and the conversation is tried again, up to five times.
+          let response; let lastError;
+          for (let attempt = 1; attempt <= 5 && !response; attempt += 1) {
+            while (Date.now() < (run.pauseUntil || 0) && !run.cancel) await new Promise((resolve) => setTimeout(resolve, 1000));
+            if (run.cancel && attempt > 1) break;
+            try { response = await request('reaudit-result', { resultId: target.id, batch: true }); }
+            catch (err) {
+              lastError = err;
+              if (!/cooling|temporar|rate limit|quota|too long|timed? ?out|unavailable|overloaded|429|503/i.test(String(err?.message || '')) || attempt === 5) break;
+              run.pauseUntil = Math.max(run.pauseUntil || 0, Date.now() + 20000 * attempt); run.waitingSince = Date.now(); publish();
+            }
+          }
+          if (!response) throw lastError || new Error('Could not be audited again.');
           const fresh = response.result;
           const before = flags(target.scorecard); const after = flags(fresh.scorecard);
           const changes = [...after.entries()].filter(([key, entry]) => before.has(key) && before.get(key).failed !== entry.failed).map(([, entry]) => ({ name: entry.name, to: entry.failed ? 'failed' : 'met' }));
@@ -2960,7 +2973,7 @@ export default function Audits() {
         run.done += 1; run.current = run.current.filter((item) => item.id !== label.id); publish();
       }
     }
-    await Promise.all(Array.from({ length: 3 }, worker));
+    await Promise.all(Array.from({ length: 2 }, worker));
     run.running = false; run.finishedAt = Date.now(); run.cancelled = run.cancel && queue.length > 0; run.current = [];
     publish();
     try { localStorage.setItem('auditRerun:' + run.jobId, JSON.stringify({ ...run, items: run.items.slice(0, 120) })); } catch { /* storage may be full */ }
