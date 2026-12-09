@@ -107,41 +107,97 @@ function StaticRow({ level = 2, name, meta, chip, note }) {
   );
 }
 
-function EditForm({ name, failed, onCancel, onSave }) {
+function EditForm({ name, failed, onCancel, onSave, canCalibrate = false, onDraftSnippet }) {
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [teach, setTeach] = useState(false);
+  const [drafting, setDrafting] = useState(false);
+  const [snippet, setSnippet] = useState({ title: '', body: '', triggerTerms: '' });
+  const [draftNote, setDraftNote] = useState('');
   const next = failed ? 'met' : 'failed';
-  const valid = reason.trim().length >= 10;
+  const count = reason.trim().length;
+  const valid = count >= 10;
+  const snippetReady = !teach || snippet.body.replace(/\s+/g, ' ').trim().length >= 20;
   const groupId = useId();
+  const draft = async () => {
+    if (!valid || drafting || typeof onDraftSnippet !== 'function') return;
+    setDrafting(true);
+    setError('');
+    try {
+      const response = await onDraftSnippet(next === 'failed', reason.trim());
+      setSnippet({ title: response.draft?.title || '', body: response.draft?.body || '', triggerTerms: response.draft?.triggerTerms || '' });
+      setDraftNote(response.note || '');
+    } catch (err) {
+      setError(err?.message || 'Could not draft the snippet.');
+    }
+    setDrafting(false);
+  };
   return (
     <form
-      className="metric-edit-form scm-edit-form"
+      className="metric-edit-form scm-edit-form scm-edit-v2"
       onSubmit={async (event) => {
         event.preventDefault();
-        if (!valid || busy) return;
+        if (!valid || busy || !snippetReady) return;
         setBusy(true);
         setError('');
         try {
-          await onSave(next === 'failed', reason.trim());
+          await onSave(next === 'failed', reason.trim(), teach ? snippet : null);
         } catch (err) {
           setError(err?.message || 'Could not save this change.');
           setBusy(false);
         }
       }}
     >
-      <fieldset className="scm-fieldset">
-        <legend>New verdict for {name}</legend>
-        <label className="scm-radio">
-          <input type="radio" name={`${groupId}-verdict`} checked readOnly />
-          <span>{next === 'failed' ? 'Mark as failed' : 'Mark as met'}</span>
-        </label>
-        <small>Only the opposite of the current verdict can be chosen. The score is recalculated and the original verdict stays on record.</small>
-      </fieldset>
-      <label>
-        Reason for this change (at least 10 characters)
-        <textarea required minLength={10} maxLength={800} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Explain the evidence and why the verdict should change." />
+      <div className="scm-edit-head">
+        <b>Change the verdict for {name}</b>
+        <span className="scm-edit-flip" aria-label={`From ${failed ? 'failed' : 'met'} to ${next}`}>
+          <i className={`scm-edit-state ${failed ? 'bad' : 'good'}`}>{failed ? 'Failed' : 'Met'}</i>
+          <i className="scm-edit-arrow" aria-hidden="true">→</i>
+          <i className={`scm-edit-state ${next === 'failed' ? 'bad' : 'good'} now`}>{next === 'failed' ? 'Failed' : 'Met'}</i>
+        </span>
+      </div>
+      <p className="scm-edit-help">The score is recalculated at once, the dashboards follow, and the AI&apos;s original verdict stays on record.</p>
+      <label className="scm-edit-reason" htmlFor={`${groupId}-reason`}>
+        <span>Why should it change?</span>
+        <textarea id={`${groupId}-reason`} required minLength={10} maxLength={800} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Point to what the agent wrote or left out, and what it should have been." />
+        <small className={valid ? 'ok' : ''}>{valid ? 'Good' : `${Math.max(0, 10 - count)} more character${10 - count === 1 ? '' : 's'} needed`} · {count}/800</small>
       </label>
+      {canCalibrate ? (
+        <section className={`scm-teach${teach ? ' on' : ''}`}>
+          <label className="scm-teach-toggle">
+            <input type="checkbox" checked={teach} onChange={(event) => { setTeach(event.target.checked); if (event.target.checked && valid && !snippet.body) draft(); }} />
+            <span>
+              <b>Teach the AI</b>
+              <small>Save this as an audit snippet. It is live straight away and guides every future audit.</small>
+            </span>
+          </label>
+          {teach ? (
+            <div className="scm-teach-body">
+              <div className="scm-teach-bar">
+                <small>The rule is written for any similar chat. Names and ids are removed.</small>
+                <button type="button" className="scm-teach-draft" disabled={!valid || drafting} onClick={draft}>
+                  {drafting ? 'Drafting…' : snippet.body ? 'Redraft with AI' : 'Draft with AI'}
+                </button>
+              </div>
+              {draftNote ? <p className="scm-teach-note">{draftNote}</p> : null}
+              <label>
+                <span>Title</span>
+                <input type="text" maxLength={90} value={snippet.title} onChange={(event) => setSnippet((current) => ({ ...current, title: event.target.value }))} />
+              </label>
+              <label>
+                <span>Rule the AI must follow</span>
+                <textarea rows={6} maxLength={1500} value={snippet.body} onChange={(event) => setSnippet((current) => ({ ...current, body: event.target.value }))} placeholder="Draft it with AI, or write it yourself: what to conclude, when it applies, and when it does not." />
+              </label>
+              <label>
+                <span>Words that should bring it up</span>
+                <input type="text" maxLength={300} value={snippet.triggerTerms} onChange={(event) => setSnippet((current) => ({ ...current, triggerTerms: event.target.value }))} />
+              </label>
+              <small className="scm-teach-guard">The criterion and verdict are saved as fixed fields. When this chat is audited again, your verdict is re-applied even if the AI still disagrees.</small>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
       {error ? (
         <p className="metric-edit-error" role="alert">
           {error}
@@ -151,8 +207,8 @@ function EditForm({ name, failed, onCancel, onSave }) {
         <button type="button" disabled={busy} onClick={onCancel}>
           Cancel
         </button>
-        <button type="submit" disabled={busy || !valid}>
-          {busy ? 'Saving…' : 'Save'}
+        <button type="submit" disabled={busy || !valid || !snippetReady}>
+          {busy ? 'Saving…' : teach ? 'Save change and snippet' : 'Save change'}
         </button>
       </div>
     </form>
@@ -436,7 +492,7 @@ export function EfficiencyMetric({ metric, result, turns, onJump, canJump }) {
 //   onEdit      (key, failed, reason) => Promise, throws on failure
 //   onJump      ({type:'evidence', evidence} | {type:'anchor', anchor}) => void  (scrolls to and highlights the message)
 //   canJump     same argument => boolean (hides the button when no message can be matched)
-export default function ScorecardVerdict({ result, turns = [], canReview = false, onEdit, onJump, canJump }) {
+export default function ScorecardVerdict({ result, turns = [], canReview = false, canCalibrate = false, onEdit, onDraftSnippet, onJump, canJump }) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const sc = reviewMetrics(result);
   const [open, setOpen] = useState({});
@@ -486,7 +542,7 @@ export default function ScorecardVerdict({ result, turns = [], canReview = false
     ) : null;
 
   const editPanel = (key, name, failed) =>
-    editable && editKey === key ? <EditForm name={name} failed={failed} onCancel={() => setEditKey(null)} onSave={(nextFailed, reason) => onEdit(key, nextFailed, reason)} /> : null;
+    editable && editKey === key ? <EditForm name={name} failed={failed} canCalibrate={canCalibrate && typeof onDraftSnippet === 'function'} onDraftSnippet={(nextFailed, reason) => onDraftSnippet(key, nextFailed, reason)} onCancel={() => setEditKey(null)} onSave={(nextFailed, reason, snippet) => onEdit(key, nextFailed, reason, snippet)} /> : null;
 
   const auditorNote = (key) => {
     const entry = lastEdit(key);
@@ -739,6 +795,7 @@ export default function ScorecardVerdict({ result, turns = [], canReview = false
                           {item.what}
                         </p>
                       ) : null}
+                      {item.evidence?.length ? <Evidence items={item.evidence} turns={turns} agentId={result.agentId} onJump={onJump} canJump={canJump} /> : null}
                     </li>
                   ))}
                 </ul>
