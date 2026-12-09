@@ -474,6 +474,77 @@ function ProgressReport({ job, results, running, elapsed, pace }) {
   );
 }
 
+function BatchRerunPanel({ run, onCancel, onRetry, onDismiss, onOpen }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { if (!run.running) return undefined; const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, [run.running]);
+  const pct = (value) => (value == null ? '-' : `${Math.round(value * 1000) / 10}%`);
+  const outcomeText = (value) => (value === 'critical_fail' ? 'Critical failure' : value === 'pass' ? 'Pass' : value === 'fail' ? 'Below pass mark' : '');
+  const clock = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`; };
+  const done = run.items.filter((item) => item.status === 'done');
+  const failed = run.items.filter((item) => item.status === 'failed');
+  const changed = done.filter((item) => item.changes.length || item.before.outcome !== item.after.outcome || Math.abs(item.before.total - item.after.total) > 0.0005);
+  const better = changed.filter((item) => item.after.total > item.before.total + 0.0005);
+  const worse = changed.filter((item) => item.after.total < item.before.total - 0.0005);
+  const average = (list, key) => (list.length ? list.reduce((sum, item) => sum + item[key].total, 0) / list.length : null);
+  const elapsed = (run.finishedAt || now) - run.startedAt;
+  const remaining = run.total - run.done;
+  const fresh = run.done - (run.base || 0);
+  const eta = run.running && fresh > 0 ? (elapsed / fresh) * remaining : null;
+  const percent = run.total ? Math.round((run.done / run.total) * 100) : 0;
+  return (
+    <section className={`rerun-panel${run.running ? ' running' : ' finished'}`} role="status" aria-live="polite">
+      <div className="rerun-head">
+        <div>
+          <b>{run.running ? 'Rerunning this batch with AI' : run.cancelled ? 'Rerun stopped' : 'Rerun finished'}</b>
+          <small>{run.running ? `${run.done} of ${run.total} audited again \u00B7 ${clock(elapsed)} elapsed${eta ? ` \u00B7 about ${clock(eta)} left` : ''}` : `${done.length} of ${run.total} audited again in ${clock(elapsed)}${failed.length ? ` · ${failed.length} could not be` : ''}`}</small>
+        </div>
+        <div className="rerun-actions">
+          {run.running ? <button type="button" onClick={onCancel}>Stop after current</button> : null}
+          {!run.running && failed.length ? <button type="button" onClick={() => onRetry(failed.map((item) => item.id))}>Retry {failed.length} failed</button> : null}
+          {!run.running ? <button type="button" onClick={onDismiss}>Dismiss</button> : null}
+        </div>
+      </div>
+      <div className="rerun-bar" aria-hidden="true"><i style={{ width: `${percent}%` }} /></div>
+      {run.running && run.current.length ? <p className="rerun-now">Auditing now: {run.current.map((item) => item.agentName || item.conversationId).join(', ')}</p> : null}
+      {run.running && !run.current.length && run.items.length === 0 ? <p className="rerun-now">Starting. The first results usually take about half a minute.</p> : null}
+      {!run.running || done.length ? (
+        <div className="rerun-stats">
+          <div><b>{changed.length}</b><span>verdicts changed</span></div>
+          <div className="good"><b>{better.length}</b><span>scored higher</span></div>
+          <div className="bad"><b>{worse.length}</b><span>scored lower</span></div>
+          <div><b>{done.length - changed.length}</b><span>unchanged</span></div>
+          <div><b>{pct(average(done, 'before'))} {'\u2192'} {pct(average(done, 'after'))}</b><span>average score</span></div>
+        </div>
+      ) : null}
+      {changed.length ? (
+        <details className="rerun-list" open={!run.running}>
+          <summary>{changed.length} conversation{changed.length === 1 ? '' : 's'} changed</summary>
+          <ul>
+            {changed.map((item) => (
+              <li key={item.id}>
+                <div>
+                  <b>{item.agentName || 'Agent'} {'\u00B7'} {item.conversationId}</b>
+                  <span>{pct(item.before.total)} {outcomeText(item.before.outcome)} {'\u2192'} {pct(item.after.total)} {outcomeText(item.after.outcome)}</span>
+                  {item.changes.length ? <small>{item.changes.map((change) => `${change.name} now ${change.to}`).join(' \u00B7 ')}</small> : null}
+                  {item.snippets ? <small>{item.snippets} saved snippet{item.snippets === 1 ? '' : 's'} applied</small> : null}
+                </div>
+                <button type="button" onClick={() => onOpen(item.id)}>View result</button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+      {failed.length ? (
+        <details className="rerun-list failed" open>
+          <summary>{failed.length} could not be audited again (earlier result kept)</summary>
+          <ul>{failed.map((item) => <li key={item.id}><div><b>{item.agentName || 'Agent'} {'\u00B7'} {item.conversationId}</b><small>{item.error}</small></div></li>)}</ul>
+        </details>
+      ) : null}
+      {!run.running && done.length && !changed.length ? <p className="rerun-now">Every verdict came out the same as before.</p> : null}
+    </section>
+  );
+}
+
 function AuditBatchPreparation({ elapsed = 0, direct = false, requested = 0 }) {
   const steps = direct
     ? [
@@ -2852,33 +2923,50 @@ export default function Audits() {
   }
 
   const [batchRerun, setBatchRerun] = useState(null);
+  const batchRunRef = useRef(null);
+  // A finished rerun's summary is kept for this batch, so it is still there after a reload.
+  useEffect(() => {
+    if (!currentJob?.id || batchRerun?.jobId === currentJob.id) return;
+    try { const saved = JSON.parse(localStorage.getItem('auditRerun:' + currentJob.id) || 'null'); if (saved?.items) setBatchRerun(saved); } catch { /* optional */ }
+  }, [currentJob?.id]);
   // Audits every saved conversation in this batch again, three at a time, so new snippets can fix old results.
-  async function rerunBatch() {
+  async function rerunBatch(retryIds = null) {
     if (!currentJob || batchRerun?.running) return;
-    const targets = results.filter((item) => item.status === 'completed' && item.scorecard);
+    const pool = results.filter((item) => item.status === 'completed' && item.scorecard);
+    const targets = retryIds ? pool.filter((item) => retryIds.includes(String(item.id))) : pool;
     if (!targets.length) return;
-    if (!window.confirm(`Rerun all ${targets.length} conversations in this batch with the AI?\n\nEach one is audited again using your saved snippets, and its score is replaced. Score edits made without a snippet are replaced too. Keep this tab open until it finishes.`)) return;
-    const run = { jobId: currentJob.id, total: targets.length, done: 0, failed: 0, running: true };
-    setBatchRerun({ ...run });
+    if (!retryIds && !window.confirm(`Rerun all ${targets.length} conversations in this batch with the AI?\n\nEach one is audited again using your saved snippets, and its score is replaced. Score edits made without a snippet are replaced too. Keep this tab open until it finishes. A summary of every change is shown when it is done.`)) return;
+    const previousItems = retryIds && batchRerun?.jobId === currentJob.id ? batchRerun.items.filter((item) => !retryIds.includes(String(item.id))) : [];
+    const run = { jobId: currentJob.id, total: pool.length, startedAt: Date.now(), running: true, cancel: false, current: [], items: previousItems };
+    run.base = previousItems.length; run.done = previousItems.length; run.failed = previousItems.filter((item) => item.status === 'failed').length;
+    batchRunRef.current = run;
+    const publish = () => setBatchRerun({ ...run, items: [...run.items], current: [...run.current] });
+    publish();
+    const flags = (card) => new Map([...(card?.critical?.items || []), ...(card?.clusters || [])].map((entry) => [entry.key, { name: entry.name, failed: !!entry.failed }]));
     const queue = [...targets];
     async function worker() {
-      while (queue.length) {
+      while (queue.length && !run.cancel) {
         const target = queue.shift();
+        const label = { id: String(target.id), conversationId: target.conversationId, agentName: target.agentName };
+        run.current.push(label); publish();
         try {
           const response = await request('reaudit-result', { resultId: target.id, batch: true });
           const fresh = response.result;
+          const before = flags(target.scorecard); const after = flags(fresh.scorecard);
+          const changes = [...after.entries()].filter(([key, entry]) => before.has(key) && before.get(key).failed !== entry.failed).map(([, entry]) => ({ name: entry.name, to: entry.failed ? 'failed' : 'met' }));
+          run.items.push({ ...label, status: 'done', before: { total: target.scorecard.total, outcome: target.scorecard.outcome }, after: { total: fresh.scorecard.total, outcome: fresh.scorecard.outcome }, changes, snippets: fresh.reaudit?.snippetsApplied || 0 });
           setResults((current) => current.map((item) => (String(item.id) === String(target.id) ? { ...item, ...fresh, dispute: item.dispute } : item)));
-        } catch { run.failed += 1; }
-        run.done += 1;
-        setBatchRerun({ ...run });
+        } catch (err) { run.failed += 1; run.items.push({ ...label, status: 'failed', error: String(err?.message || 'Could not be audited again.').slice(0, 200) }); }
+        run.done += 1; run.current = run.current.filter((item) => item.id !== label.id); publish();
       }
     }
     await Promise.all(Array.from({ length: 3 }, worker));
-    run.running = false;
-    setBatchRerun({ ...run });
+    run.running = false; run.finishedAt = Date.now(); run.cancelled = run.cancel && queue.length > 0; run.current = [];
+    publish();
+    try { localStorage.setItem('auditRerun:' + run.jobId, JSON.stringify({ ...run, items: run.items.slice(0, 120) })); } catch { /* storage may be full */ }
     window.dispatchEvent(new Event('audit-scores-changed'));
     bootstrap(session, false, { historyOnly: true }).catch(() => {});
-    setNotice(run.failed ? `Batch rerun finished: ${run.total - run.failed} audited again, ${run.failed} could not be (their earlier results are unchanged).` : `Batch rerun finished: all ${run.total} conversations were audited again.`);
+    setNotice(run.cancelled ? 'Batch rerun stopped. Conversations already audited again keep their new results.' : run.failed ? `Batch rerun finished: ${run.done - run.failed} audited again, ${run.failed} could not be (their earlier results are unchanged).` : `Batch rerun finished: all ${run.total} conversations were audited again.`);
   }
 
   const resultKey = (r) => String(r.id || `${r.conversationId}-${r.agentId}-${r.status}`);
@@ -3788,6 +3876,9 @@ export default function Audits() {
                       <SpeedTile label="AHT" name="Average handling time" value={batchTiming.aht} target={currentJob?.scorecard ? null : batchTiming.targets.aht} count={batchTiming.ahtCount} total={batchTiming.total} />
                     </div>
                   </section>
+                  {batchRerun?.jobId === currentJob?.id && (
+                    <BatchRerunPanel run={batchRerun} onCancel={() => { if (batchRunRef.current) batchRunRef.current.cancel = true; }} onRetry={(ids) => rerunBatch(ids)} onDismiss={() => { try { localStorage.removeItem('auditRerun:' + batchRerun.jobId); } catch { /* optional */ } setBatchRerun(null); }} onOpen={(id) => { const found = results.find((item) => String(item.id) === String(id)); if (found) openComparison(found, true, makeNav()); }} />
+                  )}
                   <section className="results-toolbar">
                     <div>
                       <h2>Conversation evaluations</h2><label className="audit-fails-toggle"><input type="checkbox" checked={failsFirst} onChange={event=>setFailsFirst(event.target.checked)} /><span>Show failed evaluations first</span></label>
@@ -3797,7 +3888,7 @@ export default function Audits() {
                     </div>
                     <div>
                       {data?.access?.canManage && currentJob?.scorecard === true && results.some((item) => item.status === 'completed' && item.scorecard) && (
-                        <button type="button" className="batch-rerun-button" disabled={!!batchRerun?.running} onClick={rerunBatch}>
+                        <button type="button" className="batch-rerun-button" disabled={!!batchRerun?.running} onClick={() => rerunBatch()}>
                           {batchRerun?.running ? `Rerunning ${batchRerun.done} of ${batchRerun.total}…` : 'Rerun this audit batch with AI'}
                         </button>
                       )}

@@ -637,3 +637,25 @@ body { font-size: var(--fs-md); line-height: 1.55; }
 .scm-teach-guard { opacity: .7; line-height: 1.5; }
 .batch-rerun-button { border-color: rgba(130,130,255,.6) !important; background: rgba(130,130,255,.14) !important; font-weight: 700; }
 .batch-rerun-button:disabled { opacity: .7; cursor: progress; }
+/* Batch rerun progress and summary */
+.rerun-panel { margin: 0 0 16px; padding: 16px 18px; border-radius: 14px; border: 1px solid rgba(130,130,255,.5); background: rgba(130,130,255,.07); display: flex; flex-direction: column; gap: 12px; }
+.rerun-panel.finished { border-color: var(--line-strong, #3a4560); background: var(--surface, rgba(255,255,255,.03)); }
+.rerun-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.rerun-head b { display: block; font-size: 15px; }
+.rerun-head small { opacity: .75; }
+.rerun-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.rerun-actions button, .rerun-list button { padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line-strong, #3a4560); background: transparent; color: inherit; font-weight: 650; cursor: pointer; }
+.rerun-bar { height: 8px; border-radius: 99px; background: rgba(130,130,255,.18); overflow: hidden; }
+.rerun-bar i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #7b7bff, #6fe0b0); transition: width .4s ease; }
+.rerun-now { margin: 0; font-size: 12.5px; opacity: .8; }
+.rerun-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.rerun-stats div { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line, #2c3550); display: flex; flex-direction: column; gap: 2px; }
+.rerun-stats b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.rerun-stats span { font-size: 11.5px; opacity: .7; }
+.rerun-stats .good b { color: #6fe0b0; } .rerun-stats .bad b { color: #ff9c9c; }
+.rerun-list summary { cursor: pointer; font-weight: 700; }
+.rerun-list ul { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 360px; overflow: auto; }
+.rerun-list li { display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line, #2c3550); }
+.rerun-list li > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rerun-list li small { opacity: .75; }
+.rerun-list.failed li { border-color: rgba(255,120,120,.4); }
