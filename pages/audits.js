@@ -2064,7 +2064,7 @@ function ConversationReviewModal({ state, onClose, onStep, stepInfo, onReaudit, 
               <div className="transcript-heading">
                 <div>
                   <span>Live Intercom transcript</span>
-                  {state.translationStatus === 'loading' && <small role="status">Translating messages to English…</small>}
+                  {state.translationStatus === 'loading' && <small role="status">Translating messages to English… {state.translationDone ? `${state.translationDone} of ${state.translationParts || 3} parts ready` : 'usually a few seconds'}</small>}
                   {state.translationStatus === 'ready' && <small role="status">Translations appear above the original messages.</small>}
                   {state.translationStatus === 'partial' && <small role="status">Some messages could not be translated; originals remain visible.</small>}
                   {state.translationStatus === 'failed' && <small role="alert">Translation unavailable; originals remain visible.</small>}
@@ -2397,12 +2397,39 @@ export default function Audits() {
     return wanted;
   }
 
+  // Keep the saved copy current so a reload never opens on an older list of batches.
+  useEffect(() => {
+    if (!data?.access || !session) return undefined;
+    const timer = setTimeout(() => { try { localStorage.setItem('auditBootstrapCache', JSON.stringify({ token: session.slice(-16), at: Date.now(), result: data })); } catch { /* storage may be full or blocked */ } }, 1200);
+    return () => clearTimeout(timer);
+  }, [data, session]);
+
+  // The batch list alone answers in about a second; the summaries behind it take longer.
+  // Show new batches from this fast answer at once and keep the richer details already loaded.
+  function loadBatchListQuickly(token) {
+    fetch('/api/audits?action=history-jobs', { headers: { 'x-app-session': token } })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((quick) => {
+        if (!quick?.jobs) return;
+        setData((current) => {
+          if (!current?.access) return current;
+          const known = new Map((current.jobs || []).map((job) => [String(job.id), job]));
+          return { ...current, jobs: quick.jobs.map((job) => {
+            const old = known.get(String(job.id));
+            return old ? { ...job, scoreSummary: job.scoreSummary || old.scoreSummary, timingSummary: job.timingSummary || old.timingSummary, conversationPeriod: job.conversationPeriod || old.conversationPeriod, agentNames: old.agentNames?.length ? old.agentNames : job.agentNames } : job;
+          }) };
+        });
+      })
+      .catch(() => {});
+  }
+
   async function bootstrap(token = session, visit = false, { historyOnly = false } = {}) {
     let painted = false;
+    loadBatchListQuickly(token);
     if (!historyOnly && visit) {
       try {
         const saved = JSON.parse(localStorage.getItem('auditBootstrapCache') || 'null');
-        if (saved?.token === token.slice(-16) && saved.result?.access && Date.now() - Number(saved.at || 0) < 6 * 3600 * 1000) {
+        if (saved?.token === token.slice(-16) && saved.result?.access && Date.now() - Number(saved.at || 0) < 30 * 60 * 1000) {
           paintBootstrap(saved.result);
           painted = true;
           setLoading(false);
@@ -2883,16 +2910,32 @@ export default function Audits() {
     setComparison({ result, fromList, nav, loading: true, conversation: null, error: '' });
     try {
       const response = await request('conversation-view', { conversationId: result.conversationId, resultId: result.id });
-      setComparison((current) => current?.result === result ? { result, fromList, nav, loading: false, conversation: response.conversation, error: '', translationStatus:'loading', translations:{} } : current);
+      const same = (current) => current?.result && String(current.result.id) === String(result.id);
+      // A translation already fetched in this browser tab appears at once.
+      let remembered = null;
+      try { remembered = JSON.parse(sessionStorage.getItem('transcriptTranslation:' + result.conversationId) || 'null'); } catch { /* optional */ }
+      if (remembered?.translations && Date.now() - Number(remembered.at || 0) < 6 * 3600 * 1000) {
+        setComparison((current) => same(current) ? { ...current, loading: false, conversation: response.conversation, error: '', translationStatus: 'ready', translations: remembered.translations } : current);
+        return;
+      }
+      setComparison((current) => same(current) ? { ...current, result: current.result, loading: false, conversation: response.conversation, error: '', translationStatus:'loading', translations:{}, translationDone: 0, translationParts: 3 } : current);
       // Load the transcript first; translation runs in the background. Ignore
       // responses from a modal that has since closed or switched conversations.
-      request('translate-transcript', {conversationId:result.conversationId}).then((translated) => {
-        setComparison((current) => current?.result === result ? {...current, translations:translated.translations || {}, translationStatus:translated.partial ? 'partial' : 'ready'} : current);
-      }).catch(() => {
-        setComparison((current) => current?.result === result ? {...current, translationStatus:'failed'} : current);
-      });
+      // The transcript is translated in three parts at once, shown as each one arrives.
+      const merged = {}; let finished = 0; let failures = 0; let incomplete = false;
+      for (let chunk = 0; chunk < 3; chunk++) {
+        request('translate-transcript', { conversationId: result.conversationId, chunk, chunks: 3 }).then((translated) => {
+          Object.assign(merged, translated.translations || {});
+          if (translated.partial) incomplete = true;
+        }).catch(() => { failures += 1; }).finally(() => {
+          finished += 1;
+          const status = finished < 3 ? 'loading' : failures === 3 ? 'failed' : (failures || incomplete ? 'partial' : 'ready');
+          if (status === 'ready') { try { sessionStorage.setItem('transcriptTranslation:' + result.conversationId, JSON.stringify({ at: Date.now(), translations: merged })); } catch { /* storage may be full */ } }
+          setComparison((current) => same(current) ? { ...current, translations: { ...merged }, translationStatus: status, translationDone: finished } : current);
+        });
+      }
     } catch (err) {
-      setComparison((current) => current?.result === result ? { result, fromList, nav, loading: false, conversation: null, error: err.message } : current);
+      setComparison((current) => current?.result && String(current.result.id) === String(result.id) ? { result: current.result, fromList, nav, loading: false, conversation: null, error: err.message } : current);
     }
   }
 

@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import { looksEnglish, chunkItems, translationBatches } from '../lib/transcriptTranslation.mjs';
+assert.ok(looksEnglish('Please contact their support and provide the correct address so that I may escalate your concern.'));
+assert.ok(looksEnglish('Thank you for your patience, I will check this for you.'));
+assert.ok(looksEnglish('ok thanks'));
+assert.ok(!looksEnglish('Ese mensaje no es correcto. En Rise no existe una direcci\u00f3n de RiseWorks'));
+assert.ok(!looksEnglish('hola buenas tardes necesito ayuda con mi cuenta'));
+assert.ok(!looksEnglish('gracias'));
+assert.ok(!looksEnglish('Bonjour, je voudrais retirer mes gains'));
+assert.ok(!looksEnglish('\u0645\u0631\u062d\u0628\u0627'));
+assert.ok(looksEnglish('https://example.com [PERSON_1]'));
+const items = Array.from({ length: 10 }, (_, i) => ({ id: `${i}.0`, turnId: String(i), text: 'x'.repeat(100) }));
+const got = [0, 1, 2].map((k) => chunkItems(items, k, 3));
+assert.equal(got.flat().length, 10); assert.ok(got.every((g) => g.length >= 3));
+assert.deepEqual(new Set(got.flat().map((i) => i.id)).size, 10);
+assert.equal(chunkItems(items, 0, 1).length, 10);
+assert.ok(translationBatches(items).every((b) => b.length <= 14));
+console.log('translation helper regression: passed');
