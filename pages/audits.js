@@ -498,6 +498,9 @@ function AuditBatchPreparation({ elapsed = 0, direct = false, requested = 0 }) {
         <i className="loader-orbit orbit-two">
           <b>QA</b>
         </i>
+        <i className="loader-orbit orbit-three">
+          <b>AI</b>
+        </i>
         <span className="audit-loader-scan" />
       </div>
       <span className="audit-loader-eyebrow">Building a reliable sample</span>
@@ -1732,7 +1735,7 @@ function ReviewStepper({ info, onStep }) {
   );
 }
 
-function ConversationReviewModal({ state, onClose, onStep, stepInfo, onReaudit, onSubmitDispute, onReviewDispute, onEditScore, onEditScorecard, canReview }) {
+function ConversationReviewModal({ state, onClose, onStep, stepInfo, onReaudit, onSubmitDispute, onReviewDispute, onEditScore, onEditScorecard, onDraftSnippet, canReview, canCalibrate }) {
   const [confirmingReaudit, setConfirmingReaudit] = useState(false);
   const reauditKey = state?.result?.id;
   useEffect(() => { setConfirmingReaudit(false); }, [reauditKey]);
@@ -1859,7 +1862,9 @@ function ConversationReviewModal({ state, onClose, onStep, stepInfo, onReaudit, 
                 <ScorecardVerdict turns={state.conversation?.turns || []}
                   result={result}
                   canReview={canReview}
-                  onEdit={(key, failed, reason) => onEditScorecard(result, key, failed, reason)}
+                  canCalibrate={!!canCalibrate}
+                  onDraftSnippet={canCalibrate ? (key, failed, reason) => onDraftSnippet(result, key, failed, reason) : undefined}
+                  onEdit={(key, failed, reason, snippet) => onEditScorecard(result, key, failed, reason, snippet)}
                   onJump={(target) => {
                     const id = scorecardJumpTarget(target, timeline, metrics);
                     if (id) jumpToEvidence(id);
@@ -2846,6 +2851,36 @@ export default function Audits() {
     }
   }
 
+  const [batchRerun, setBatchRerun] = useState(null);
+  // Audits every saved conversation in this batch again, three at a time, so new snippets can fix old results.
+  async function rerunBatch() {
+    if (!currentJob || batchRerun?.running) return;
+    const targets = results.filter((item) => item.status === 'completed' && item.scorecard);
+    if (!targets.length) return;
+    if (!window.confirm(`Rerun all ${targets.length} conversations in this batch with the AI?\n\nEach one is audited again using your saved snippets, and its score is replaced. Score edits made without a snippet are replaced too. Keep this tab open until it finishes.`)) return;
+    const run = { jobId: currentJob.id, total: targets.length, done: 0, failed: 0, running: true };
+    setBatchRerun({ ...run });
+    const queue = [...targets];
+    async function worker() {
+      while (queue.length) {
+        const target = queue.shift();
+        try {
+          const response = await request('reaudit-result', { resultId: target.id, batch: true });
+          const fresh = response.result;
+          setResults((current) => current.map((item) => (String(item.id) === String(target.id) ? { ...item, ...fresh, dispute: item.dispute } : item)));
+        } catch { run.failed += 1; }
+        run.done += 1;
+        setBatchRerun({ ...run });
+      }
+    }
+    await Promise.all(Array.from({ length: 3 }, worker));
+    run.running = false;
+    setBatchRerun({ ...run });
+    window.dispatchEvent(new Event('audit-scores-changed'));
+    bootstrap(session, false, { historyOnly: true }).catch(() => {});
+    setNotice(run.failed ? `Batch rerun finished: ${run.total - run.failed} audited again, ${run.failed} could not be (their earlier results are unchanged).` : `Batch rerun finished: all ${run.total} conversations were audited again.`);
+  }
+
   const resultKey = (r) => String(r.id || `${r.conversationId}-${r.agentId}-${r.status}`);
   const orderedResults = failsFirst ? [...filteredResults].sort((a, b) => Number(isFailedEvaluation(b)) - Number(isFailedEvaluation(a))) : filteredResults;
   const reviewable = orderedResults.filter((r) => r.status === 'completed');
@@ -2882,6 +2917,7 @@ export default function Audits() {
       const merge = (item) => ({ ...item, ...fresh, dispute: item.dispute });
       setResults((current) => current.map((item) => (String(item.id) === id ? merge(item) : item)));
       setComparison((current) => (same(current) ? { ...current, result: merge(current.result), reaudit: { phase: 'done', message } } : current));
+      window.dispatchEvent(new Event('audit-scores-changed'));
       bootstrap(session, false, { historyOnly: true }).catch(() => {});
     } catch (err) {
       setComparison((current) => (same(current) ? { ...current, reaudit: { phase: 'error', message: `The conversation could not be audited again, so the earlier result is unchanged. ${err.message || ''}`.trim() } } : current));
@@ -3043,10 +3079,14 @@ export default function Audits() {
     }
   }
 
-  async function editScorecard(result, key, failed, reason) {
+  async function draftSnippet(result, key, failed, reason) {
+    return request('draft-audit-snippet', { resultId: result.id, key, failed, reason });
+  }
+
+  async function editScorecard(result, key, failed, reason, snippet = null) {
     setError('');
     try {
-      const response = await request('edit-scorecard', { resultId: result.id, key, failed, reason });
+      const response = await request('edit-scorecard', { resultId: result.id, key, failed, reason, ...(snippet ? { snippet } : {}) });
       const updated = response.result;
       if (!updated) throw new Error('The change was saved but the updated result was not returned. Reload to see it.');
       setResults((current) => current.map((item) => (String(item.id) === String(result.id) ? { ...item, ...updated } : item)));
@@ -3054,7 +3094,8 @@ export default function Audits() {
         current?.result && String(current.result.id) === String(result.id) ? { ...current, result: { ...current.result, ...updated } } : current,
       );
       void refreshVerdictSummaries();
-      setNotice('Score recalculated. The correction is available in Audit snippets for verification.');
+      window.dispatchEvent(new Event('audit-scores-changed'));
+      setNotice(response.snippetId ? 'Score recalculated and the snippet is live. Press Audit Again with AI to see it applied.' : 'Score recalculated. The dashboards are updated.');
     } catch (err) {
       setError(err.message);
       throw err;
@@ -3755,6 +3796,11 @@ export default function Audits() {
                       </p>
                     </div>
                     <div>
+                      {data?.access?.canManage && currentJob?.scorecard === true && results.some((item) => item.status === 'completed' && item.scorecard) && (
+                        <button type="button" className="batch-rerun-button" disabled={!!batchRerun?.running} onClick={rerunBatch}>
+                          {batchRerun?.running ? `Rerunning ${batchRerun.done} of ${batchRerun.total}…` : 'Rerun this audit batch with AI'}
+                        </button>
+                      )}
                       <button onClick={() => download('csv')}>⇩ Summary CSV</button>
                       <button onClick={() => download('csv', true)}>⇩ Detailed CSV</button>
                       <button className="primary" onClick={() => download('html')}>
@@ -4517,7 +4563,9 @@ export default function Audits() {
         onReviewDispute={reviewAuditDispute}
         onEditScore={editAuditScore}
         onEditScorecard={editScorecard}
+        onDraftSnippet={draftSnippet}
         canReview={data?.access?.canReviewDisputes}
+        canCalibrate={!!data?.access?.canManage}
       />
     </>
   );

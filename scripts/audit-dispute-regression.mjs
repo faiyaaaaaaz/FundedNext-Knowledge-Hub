@@ -33,7 +33,7 @@ const checks = [
   ,[auditApi.includes('snippetDraftVersion = 1') && auditApi.includes('loadReferencedFaqEvidence(sb,requested)') && auditApi.includes("['FAQ','Notice'].includes(e.kind)"), 'approval queues guidance for FAQ and Notice verification']
   ,[auditPage.includes("navProps('disputes')") && auditPage.includes("navProps('snippets')") && auditPage.includes("navProps('my-disputes')"), 'auditor admin exposes separate dispute and snippet sections, and agents see their own disputes']
   ,[auditApi.includes('applyVerdictToResult') && auditApi.includes('metricKey') && auditApi.includes('repairApprovedDisputes'), 'approving a metric dispute changes that metric score and old approvals can be linked']
-  ,[auditApi.includes('if (!e.disputeId)'), 'a dispute-driven score edit does not create a duplicate snippet']
+  ,[auditApi.includes('if (!e.disputeId && !e.snippetId)'), 'a dispute-driven score edit does not create a duplicate snippet']
   ,[auditPage.includes("request('verify-audit-snippet', { id: snippet.id })") && !auditPage.includes("await bootstrap();\n      setView('snippets')"), 'saving verifies unverified rules and deleting a snippet does not reload the page']
   ,[auditLib.includes('row.metadata?.active !== false'), 'inactive audit guidance is excluded from future audits']
   ,[answerDisputeApi.includes('EXACT FAQ REQUESTED BY REVIEWER') && answerDisputeApi.includes('loadReferencedFaqEvidence'), 'answer disputes load a reviewer-cited FAQ URL before drafting a correction']

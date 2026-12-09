@@ -3,7 +3,8 @@ import { editDraft, disputeDraft, combineSnippets , persistSnippetDraft } from '
 import { translationBatches, parseTranslations, looksEnglish, chunkItems } from '../../lib/transcriptTranslation.mjs';
 import { handleScoreAction, applyVerdictToResult } from '../../lib/scorecardApi';
 import { scoreScorecardTarget, scorecardResultFields, ticketTargetIds } from '../../lib/scorecardAudit';
-import { ticketTurns, liveChatEfficiency, efficiencySection, liteScorecard, attentionSummary } from '../../lib/scorecards.mjs';
+import { ticketTurns, liveChatEfficiency, efficiencySection, liteScorecard, attentionSummary, applyScorecardEdit } from '../../lib/scorecards.mjs';
+import { snippetContext, SNIPPET_SYSTEM, buildSnippetPrompt, assembleSnippet, pendingVerdicts } from '../../lib/auditSnippetDraft.mjs';
 import {
   authenticateRequest, getKeys, logActivity, supabaseAdmin, geminiChatDetailed
 } from '../../lib/server';
@@ -98,7 +99,7 @@ async function snippetDraftList(sb, disputeRows) {
     const rows = checked(await sb.from('activity_logs').select('id,agentName:metadata->>agentName,conversationId:metadata->>conversationId,edits:metadata->scorecard->edits')
       .eq('event_type','conversation_audit_result').not('metadata->scorecard->edits','is',null).order('id').range(offset,offset+499), 'Could not load score corrections');
     // Edits made by approving a dispute are represented by the dispute's own snippet.
-    for (const row of rows) (row.edits || []).forEach((e,i) => { if (!e.disputeId) drafts.push(editDraft(row,e,i)); });
+    for (const row of rows) (row.edits || []).forEach((e,i) => { if (!e.disputeId && !e.snippetId) drafts.push(editDraft(row,e,i)); });
     if (rows.length < 500) return drafts;
   }
 }
@@ -501,7 +502,8 @@ async function reauditResult(access, sb, resultId) {
     if (found.ticketIds.length) ticketBundle = found;
   }
   const redacted = redactConversation(turns, conversation, admins);
-  const knowledge = await retrieveAuditEvidence(sb, redacted.transcript, { keys });
+  // Saved snippets are read fresh (never from the 45s cache) and the ones saved from this conversation are always included.
+  const knowledge = await retrieveAuditEvidence(sb, redacted.transcript, { keys, fresh: true, conversationId: current.conversationId });
   const agent = admins.find((candidate) => String(candidate.id) === targetId) || { id: targetId, name: current.agentName || `Agent ${targetId}` };
   const prefix = `${current.conversationId}:${targetId}:`; const ahtAnchors = {};
   for (const [key, value] of Object.entries(meta.workloadAnchors || {})) if (key.startsWith(prefix)) ahtAnchors[key.slice(prefix.length)] = value;
@@ -511,12 +513,27 @@ async function reauditResult(access, sb, resultId) {
   try { outcome = await scoreScorecardTarget({ sb, keys, deadlineAt, conversation, turns, targetId, agent, level2, redacted, knowledge, metrics, thresholds: meta.thresholds, admins, ticketBundle, cachedLookup: null }); }
   finally { redacted.ephemeralMap.clear(); redacted.tokenReplacements.clear(); }
   const now = new Date().toISOString();
-  const previous = { total: current.scorecard?.total ?? null, outcome: current.scorecard?.outcome || '', at: current.reaudit?.at || row.created_at };
+  // A snippet saved from this conversation settles it: if the model still disagrees, the reviewer's verdict is applied
+  // and recorded, so a correction can never be lost to model variance.
+  const linked = checked(await sb.from('activity_logs').select('id,created_at,metadata').eq('event_type', 'conversation_audit_correction').eq('success', true).eq('metadata->>conversationId', String(current.conversationId)).limit(50), 'Could not load saved snippets')
+    .filter((item) => item.metadata?.active !== false && item.metadata?.metricKey && item.metadata?.verdict)
+    .map((item) => ({ id: item.id, createdAt: item.metadata.approvedAt || item.created_at, metricKey: item.metadata.metricKey, verdict: item.metadata.verdict, title: item.metadata.title, reason: item.metadata.justification }));
+  const appliedSnippets = [];
+  for (const entry of pendingVerdicts(outcome.scorecard, linked)) {
+    outcome.scorecard = applyScorecardEdit(outcome.scorecard, { key: entry.key, failed: entry.failed, reason: `Saved audit snippet applied: ${entry.snippet.reason || entry.snippet.title}`, by: 'Saved audit snippet', at: now });
+    const edits = outcome.scorecard.edits; edits[edits.length - 1] = { ...edits[edits.length - 1], snippetId: String(entry.snippet.id), automatic: true };
+    appliedSnippets.push(entry.snippet.id);
+  }
+  if (appliedSnippets.length) {
+    outcome.scorecardLite = liteScorecard(outcome.scorecard);
+    outcome.audit = { ...outcome.audit, finalScore: Math.round(outcome.scorecard.total * 1000) / 100, resolutionStatus: outcome.scorecard.outcome === 'pass' ? 'Pass' : outcome.scorecard.outcome === 'critical_fail' ? 'Critical failure' : 'Below pass mark' };
+  }
+  const previous = { total: current.scorecard?.total ?? null, outcome: current.scorecard?.outcome || '', at: current.reaudit?.at || row.created_at, edits: (current.scorecard?.edits || []).slice(-10) };
   const metadata = {
     ...current, ...scorecardResultFields(outcome), metrics: outcome.track === 'pstf' ? { supportLevel: 'level2', pstf: true } : metrics,
     evidence: (knowledge.evidence || []).map(({ kind, id, title, url, postedAt }) => ({ kind, id, title, url, postedAt })), evidenceRetrievedAt: knowledge.retrievedAt, redactionCount: redacted.redactionCount,
     reusedDeterministicResult: false, reusedFromResultId: null, provider: 'gemini', model: outcome.model?.model, keyName: outcome.model?.keyName, keyFingerprint: outcome.model?.keyFingerprint, routeAttempts: outcome.model?.attempts, usage: outcome.model?.usage,
-    reaudit: { count: Number(current.reaudit?.count || 0) + 1, at: now, by: access.email || access.name || '', previous }
+    reaudit: { count: Number(current.reaudit?.count || 0) + 1, at: now, by: access.email || access.name || '', previous, snippetsApplied: appliedSnippets.length }
   };
   const saved = checked(await sb.from('activity_logs').update({ metadata }).eq('id', row.id).select('id,created_at,metadata').single(), 'Could not save the new audit result');
   return publicResult(saved);
@@ -947,7 +964,7 @@ export default async function handler(req, res) {
       checked(await sb.from('activity_logs').update({metadata:{...m,scorecard,scorecardLite:liteScorecard(scorecard),audit,metrics}}).eq('id',row.id).is('metadata->scorecard->edits->'+(sc.edits||[]).length,null).select('id').single(),'Result changed during recalculation');
       return res.json({updated:true,before:sc.total,after:total,aht:aht.status,art:efficiency.metrics.find(v=>v.key==='art')?.status});
     }
-    const scoreResponse = await handleScoreAction({ action, body, sb, access, permission, identity, recordView, canReview: !access.external && canReviewAuditDisputes(access) });
+    const scoreResponse = await handleScoreAction({ action, body, sb, access, permission, identity, recordView, canReview: !access.external && canReviewAuditDisputes(access), canCalibrate: !access.external && canManageAudits(access) });
     if (scoreResponse) return res.json(scoreResponse);
     if (action === 'ticket-probe') {
       // Shows how Intercom links a conversation to a ticket (structure only, no message text) so PSTF scoring can be verified.
@@ -1096,6 +1113,7 @@ export default async function handler(req, res) {
     }
     if (action === 'reaudit-result') {
       requireRunner(permission, access);
+      if (body.batch === true && (access.external || !canManageAudits(access))) return res.status(403).json({ error: 'Only Faiyaz or the master admin can rerun a whole batch.' });
       return res.json({ result: await reauditResult(access, sb, body.resultId) });
     }
     if (action === 'retry-conversation') {
@@ -1127,10 +1145,11 @@ export default async function handler(req, res) {
       if (active.length) throw new Error('Running, queued, or paused audits cannot be deleted. Cancel them first.');
       const resultRows = checked(await sb.from('activity_logs').select('id,metadata').eq('event_type', 'conversation_audit_result').in('metadata->>jobId', jobIds).limit(10000), 'Could not find saved audit results');
       const resultIds = (resultRows || []).map((row) => row.id);
-      for (let offset = 0; offset < resultIds.length; offset += 500) {
-        const related = resultIds.slice(offset, offset + 500).map(String);
-        const removal = await sb.from('activity_logs').delete().in('event_type', ['conversation_audit_dispute','conversation_audit_correction']).in('metadata->>resultId', related);
-        if (removal.error) throw new Error(`Could not delete related audit disputes: ${removal.error.message}`);
+      // Disputes and snippets are calibration history for the AI and outlive the batch they came from.
+      // Score edits only live inside the result row, so they are saved as snippets before that row is removed.
+      for (const row of resultRows || []) {
+        const edits = Array.isArray(row.metadata?.scorecard?.edits) ? row.metadata.scorecard.edits : [];
+        for (const [index, edit] of edits.entries()) if (!edit.disputeId) await persistSnippetDraft(sb, editDraft(row, edit, index), access);
       }
       for (let offset = 0; offset < resultIds.length; offset += 500) {
         const removal = await sb.from('activity_logs').delete().in('id', resultIds.slice(offset, offset + 500));
@@ -1187,6 +1206,25 @@ export default async function handler(req, res) {
       const metadata = { resultId, jobId: String(result.jobId || ''), conversationId: String(result.conversationId || ''), agentId: String(result.agentId || ''), agentEmail: result.agentEmail || '', agentName: result.agentName || '', reason, ...metricFields, status: 'pending', submittedAt: new Date().toISOString() };
       const created = checked(await sb.from('activity_logs').insert({ actor_role: access.role, session_id: access.sessionId, user_name: access.name, user_email: access.email, auth_provider: access.authProvider, event_type: 'conversation_audit_dispute', success: true, metadata }).select('id,created_at,user_name,user_email,metadata').single(), 'Could not submit the audit dispute');
       return res.json({ dispute: { id: created.id, createdAt: created.created_at, submittedBy: created.user_name || created.user_email || '', submittedByEmail: created.user_email || '', ...created.metadata } });
+    }
+    if (action === 'draft-audit-snippet') {
+      if (access.external || !canManageAudits(access)) return res.status(403).json({ error: 'Only Faiyaz or the master admin can create audit snippets.' });
+      const row = checked(await sb.from('activity_logs').select('id,metadata').eq('id', String(body.resultId || '')).eq('event_type', 'conversation_audit_result').maybeSingle(), 'Could not load the result');
+      if (!row?.metadata?.scorecard) throw new Error('This result has no scorecard.');
+      const reason = String(body.reason || '').trim().slice(0, 900); const toVerdict = body.failed === true ? 'failed' : 'met';
+      if (reason.length < 10) throw new Error('Write the reason for the change first. The snippet is built from it.');
+      const result = { id: row.id, ...row.metadata };
+      const context = snippetContext(result, String(body.key || ''));
+      if (!context) throw new Error('This criterion cannot be taught from here.');
+      const names = [result.agentName, ...String(result.agentName || '').split(/\s+/)].filter(Boolean);
+      let parsed = null; let note = '';
+      try {
+        const keys = await getKeys(); const models = await getAuditModels(sb);
+        const reply = await geminiChatDetailed(keys.geminiKeyPool, models[0] || 'gemini-3.5-flash', [{ role: 'system', content: SNIPPET_SYSTEM }, { role: 'user', content: buildSnippetPrompt(context, { toVerdict, reason }) }], { timeoutMs: 30000, maxAttempts: 2 });
+        parsed = parseModelJson(reply.content);
+      } catch (error) { note = 'The AI draft was unavailable, so this was built from your reason. Edit it before saving.'; }
+      const draft = assembleSnippet(context, { toVerdict, reason, parsed, names });
+      return res.json({ draft: { title: draft.title, body: draft.body, triggerTerms: draft.triggerTerms }, criterion: context.criterion.name, verdict: toVerdict, generated: draft.generated, note });
     }
     if (action === 'edit-ai-score') {
       if (access.external || !canReviewAuditDisputes(access)) return res.status(403).json({ error: 'Only Faiyaz, Preya, or Master Admin can edit scores.' });

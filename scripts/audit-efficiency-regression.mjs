@@ -74,7 +74,7 @@ check(/never deduct from the target for them/.test(auditSource) && /Level 2 targ
 // Access: only the Master Admin and Faiyaz see who runs audits or can grant access.
 check(/function hideJobCreator/.test(auditApi) && /!canManageAudits\(access\)\) \{ const sendJson/.test(auditApi), 'job creators are hidden from everyone but the Master Admin and Faiyaz');
 check(/action === 'save-access'\) \{\s*if \(!canManageAudits\(access\)\)/.test(auditApi) && /action === 'save-self-access'\) \{\s*if \(!canManageAudits\(access\)\)/.test(auditApi), 'only they can change audit access');
-check(/config: !access\.external && canManageAudits\(access\) \? await getAuditAccessConfig/.test(auditApi), 'the authorized-auditor list is only sent to them');
+check(/!access\.external && canManageAudits\(access\) \? getAuditAccessConfig/.test(auditApi), 'the authorized-auditor list is only sent to them');
 
 // Speed and reliability: nothing may run past the 120s function limit, and a cut-off call resumes without repeats.
 check(/MODEL_CALL_BUDGET_MS = 100000/.test(auditSource) && /ATTEMPT_TIMEOUT_MS = 30000/.test(auditSource) && /AUDIT_ROUTES_COOLDOWN/.test(auditSource), 'every Gemini attempt is limited to 30s and the whole call to a 100s budget');

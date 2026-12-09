@@ -599,3 +599,41 @@ body { font-size: var(--fs-md); line-height: 1.55; }
 @keyframes progress-pop { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @media (max-width: 760px) { .audit-shell .progress-steps { grid-template-columns: 1fr 1fr; } }
 @media (prefers-reduced-motion: reduce) { .audit-shell .progress-steps li.active i, .audit-shell .save-banner { animation: none; } }
+
+/* Audit loader: badges ride the ring but stay upright, and every badge keeps its own phase so none stack or tilt. */
+.audit-loader-scene .loader-orbit b { animation: audit-loader-turn 4.2s linear infinite reverse; }
+.audit-loader-scene .loader-orbit.orbit-two b { animation-delay: -1.4s; }
+.audit-loader-scene .loader-orbit.orbit-three b { animation-delay: -2.8s; }
+.audit-loader-scene .loader-orbit.orbit-one { animation-delay: 0s; }
+.audit-loader-scene .loader-orbit.orbit-one b { animation-delay: 0s; }
+.audit-loader-scene.compact .loader-orbit b { width: 26px; height: 26px; margin-left: -13px; top: 3px; font-size: 10px; }
+@media (prefers-reduced-motion: reduce) { .audit-loader-scene .loader-orbit, .audit-loader-scene .loader-orbit b { animation: none; } }
+/* Score edit v2 + Teach the AI + batch rerun */
+.scm-edit-v2 { gap: 14px; }
+.scm-edit-v2 .scm-edit-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.scm-edit-v2 .scm-edit-head b { font-size: 15px; }
+.scm-edit-flip { display: inline-flex; align-items: center; gap: 8px; }
+.scm-edit-flip .scm-edit-state { font-style: normal; font-weight: 800; font-size: 12px; padding: 4px 11px; border-radius: 99px; border: 1px solid var(--line-strong, #3a4560); }
+.scm-edit-state.good { color: #6fe0b0; background: rgba(80,220,168,.12); border-color: rgba(80,220,168,.4); }
+.scm-edit-state.bad { color: #ff9c9c; background: rgba(255,120,120,.12); border-color: rgba(255,120,120,.4); }
+.scm-edit-state.now { box-shadow: 0 0 0 3px rgba(130,130,255,.18); }
+.scm-edit-arrow { font-style: normal; opacity: .7; }
+.scm-edit-help { margin: 0; font-size: 12.5px; opacity: .75; line-height: 1.5; }
+.scm-edit-reason textarea { min-height: 96px; resize: vertical; }
+.scm-edit-reason small { font-weight: 500; opacity: .7; }
+.scm-edit-reason small.ok { color: #6fe0b0; opacity: 1; }
+.scm-teach { border: 1px dashed var(--line-strong, #3a4560); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
+.scm-teach.on { border-style: solid; border-color: rgba(130,130,255,.55); background: rgba(130,130,255,.06); }
+.scm-edit-v2 .scm-teach-toggle { flex-direction: row; align-items: flex-start; gap: 12px; cursor: pointer; }
+.scm-teach-toggle input { margin-top: 3px; width: 18px; height: 18px; flex: none; }
+.scm-teach-toggle span { display: flex; flex-direction: column; gap: 2px; }
+.scm-teach-toggle small { font-weight: 500; opacity: .75; }
+.scm-teach-body { display: flex; flex-direction: column; gap: 12px; }
+.scm-teach-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.scm-teach-bar small { opacity: .75; }
+.scm-teach-draft { padding: 7px 12px; border-radius: 8px; border: 1px solid rgba(130,130,255,.6); background: rgba(130,130,255,.14); color: inherit; font-weight: 700; cursor: pointer; }
+.scm-teach-draft:disabled { opacity: .5; cursor: not-allowed; }
+.scm-teach-note { margin: 0; font-size: 12.5px; color: #f1c75b; }
+.scm-teach-guard { opacity: .7; line-height: 1.5; }
+.batch-rerun-button { border-color: rgba(130,130,255,.6) !important; background: rgba(130,130,255,.14) !important; font-weight: 700; }
+.batch-rerun-button:disabled { opacity: .7; cursor: progress; }

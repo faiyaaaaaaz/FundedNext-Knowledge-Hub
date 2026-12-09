@@ -20,6 +20,12 @@ function useScoreQuery(request, action, body) {
   const requestRef = useRef(request);
   requestRef.current = request;
   const key = JSON.stringify(body);
+  // Any score change (an edit, a re-audit, a whole-batch rerun) refreshes every dashboard that is on screen.
+  useEffect(() => {
+    const refresh = () => setNonce((value) => value + 1);
+    window.addEventListener('audit-scores-changed', refresh);
+    return () => window.removeEventListener('audit-scores-changed', refresh);
+  }, []);
   useEffect(() => {
     let live = true;
     setState({ loading: true, data: null, error: '' });
