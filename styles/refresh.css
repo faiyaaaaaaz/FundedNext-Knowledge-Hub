@@ -813,3 +813,8 @@ body { font-size: var(--fs-md); line-height: 1.55; }
 .sn-actions .sn-danger { color: var(--audit-red); border-color: color-mix(in srgb, var(--audit-red) 45%, transparent); }
 .sn-empty { text-align: center; padding: 36px 16px; border: 1px dashed var(--audit-line); border-radius: 16px; color: var(--audit-muted); }
 .sn-empty h3 { margin: 0 0 6px; color: var(--audit-text); }
+
+/* Evidence for something missing: show the reply that lacked it */
+.scm-absence { display: grid; gap: 6px; }
+.scm-absence b { font-size: 12px; letter-spacing: .02em; color: var(--scm-ink, inherit); }
+.scm-absence .scm-quote.muted { margin: 0; opacity: .85; }
