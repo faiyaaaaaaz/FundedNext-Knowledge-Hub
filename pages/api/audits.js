@@ -383,7 +383,14 @@ async function cachedAuditResult(sb, fingerprint) {
 // If the database rejects the slim query, the full one still works.
 async function previouslyAuditedRows(sb, scorecardMode = false) {
   // A scorecard audit may re-audit a conversation that only the old metrics have covered.
-  const slim = await sb.from('activity_logs').select('conversationId:metadata->>conversationId,agentId:metadata->>agentId,scorecardVersion:metadata->>scorecardVersion').eq('event_type', 'conversation_audit_result').eq('success', true).limit(5000);
+  // Read in pages of 1000: the API caps one request, which silently hid older audits from the repeat check.
+  const slim = { data: [], error: null };
+  for (let from = 0; from < 50000; from += 1000) {
+    const page = await sb.from('activity_logs').select('conversationId:metadata->>conversationId,agentId:metadata->>agentId,scorecardVersion:metadata->>scorecardVersion').eq('event_type', 'conversation_audit_result').eq('success', true).order('id', { ascending: true }).range(from, from + 999);
+    if (page.error) { slim.error = page.error; break; }
+    slim.data.push(...(page.data || []));
+    if ((page.data || []).length < 1000) break;
+  }
   if (!slim.error && Array.isArray(slim.data)) return slim.data.filter((row) => !scorecardMode || String(row.scorecardVersion || '') === '2').map((row) => ({ metadata: { conversationId: row.conversationId, agentId: row.agentId } }));
   const full = checked(await sb.from('activity_logs').select('metadata').eq('event_type', 'conversation_audit_result').eq('success', true).limit(5000), 'Could not check previous audits');
   return (full || []).filter((row) => !scorecardMode || Number(row.metadata?.scorecardVersion) === 2);
@@ -893,8 +900,13 @@ export default async function handler(req, res) {
       const jobIds = (jobs || []).map((row) => String(row.id));
       let recentResults = [];
       if (jobIds.length) {
-        const resultQuery = await sb.from('activity_logs').select('id,jobId:metadata->>jobId,status:metadata->>status,agentId:metadata->>agentId,agentName:metadata->>agentName,agentEmail:metadata->>agentEmail,conversationDate:metadata->>conversationDate,audit:metadata->audit,metrics:metadata->metrics,scorecard:metadata->scorecardLite,effMetrics:metadata->scorecard->efficiency->metrics,flags:metadata->scorecard->flags').eq('event_type', 'conversation_audit_result').in('metadata->>jobId', jobIds).limit(5000);
-        if (!resultQuery.error) recentResults = resultQuery.data || [];
+        // The API returns at most 1000 rows per request, so read in pages; a single capped read dropped or truncated the newest batches' summaries.
+        for (let from = 0; from < 20000; from += 1000) {
+          const page = await sb.from('activity_logs').select('id,jobId:metadata->>jobId,status:metadata->>status,agentId:metadata->>agentId,agentName:metadata->>agentName,agentEmail:metadata->>agentEmail,conversationDate:metadata->>conversationDate,audit:metadata->audit,metrics:metadata->metrics,scorecard:metadata->scorecardLite,effMetrics:metadata->scorecard->efficiency->metrics,flags:metadata->scorecard->flags').eq('event_type', 'conversation_audit_result').in('metadata->>jobId', jobIds).order('id', { ascending: true }).range(from, from + 999);
+          if (page.error) break;
+          recentResults.push(...(page.data || []));
+          if ((page.data || []).length < 1000) break;
+        }
       }
       recentResults = recentResults.map((row) => ({ ...row }));
       if (permission === 'self') {
