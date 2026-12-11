@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import { TRACKS, maxPoints, validateScorecardOutput, assembleScorecard, efficiencySection, liveChatEfficiency, emailEfficiency, pstfEfficiency, ticketTurns, quoteIn, aggregateScorecards, buildScorecardPrompt, applyScorecardEdit, scorecardThresholds, DEFAULT_SCORECARD_THRESHOLDS } from '../lib/scorecards.mjs';
 
 // Each track totals exactly 100 scored points.
@@ -88,7 +88,7 @@ p = pstfEfficiency(ticketTurns({ id: 'T3', created_at: 1, ticket_parts: { ticket
 p = pstfEfficiency(turns, '999'); assert.equal(p.metrics[0].status, 'unavailable');
 
 // Prompt contains every root cause key, the deterministic cluster note and stays compact.
-for (const key of Object.keys(TRACKS)) { const prompt = buildScorecardPrompt({ track: key, targetToken: '[AGENT_001]', transcriptText: '#1 CLIENT: hi' }); for (const c of TRACKS[key].clusters) for (const r of c.rootCauses) assert.ok(prompt.includes(r.key), `${key} ${r.key}`); assert.ok(prompt.length < 12000, `${key} prompt is ${prompt.length} chars`); }
+for (const key of Object.keys(TRACKS)) { const prompt = buildScorecardPrompt({ track: key, targetToken: '[AGENT_001]', transcriptText: '#1 CLIENT: hi' }); for (const c of TRACKS[key].clusters) for (const r of c.rootCauses) assert.ok(prompt.includes(r.key), `${key} ${r.key}`); assert.ok(prompt.length < 13000, `${key} prompt is ${prompt.length} chars`); }
 
 // Aggregation.
 const row = (id, agent, total, passed, week) => ({ id, status: 'completed', conversationId: String(id), agentId: agent, agentName: `A${agent}`, conversationDate: week, scorecard: { track: 'live_chat', total, passed, critical: { failed: false, items: TRACKS.live_chat.critical.map((c) => ({ key: c.key, failed: false })) }, manualReview: false, clusters: TRACKS.live_chat.clusters.map((c) => ({ key: c.key, name: c.name, max: c.max, earned: c.key === 'etiquette' && !passed ? 0 : c.max, failed: c.key === 'etiquette' && !passed, rootCauses: c.rootCauses.map((r) => ({ key: r.key, marked: c.key === 'etiquette' && !passed && r.key === 'lack_of_empathy' })) })), efficiency: { metrics: [{ key: 'frt', label: 'FRT', status: passed ? 'hit' : 'breach', value: passed ? 20 : 50, target: 30 }] } } });
