@@ -3,6 +3,7 @@ import { editDraft, disputeDraft, combineSnippets , persistSnippetDraft } from '
 import { translationBatches, parseTranslations, looksEnglish, chunkItems } from '../../lib/transcriptTranslation.mjs';
 import { handleScoreAction, applyVerdictToResult } from '../../lib/scorecardApi';
 import { scoreScorecardTarget, scorecardResultFields, ticketTargetIds } from '../../lib/scorecardAudit';
+import { loadPromptConfig, savePromptConfig, promptCatalog, previewPrompt, sanitizeOverrides, MAX_PROMPT_CHARS } from '../../lib/auditPromptConfig.mjs';
 import { ticketTurns, liveChatEfficiency, efficiencySection, liteScorecard, attentionSummary, applyScorecardEdit } from '../../lib/scorecards.mjs';
 import { snippetContext, SNIPPET_SYSTEM, buildSnippetPrompt, assembleSnippet, pendingVerdicts } from '../../lib/auditSnippetDraft.mjs';
 import {
@@ -1382,6 +1383,27 @@ export default async function handler(req, res) {
         checked(await sb.from('activity_logs').update({metadata:{id:Number(requestedSnippetId),draftKey:Number(requestedSnippetId),active:false,archived:true}}).eq('id',id).eq('event_type','conversation_audit_correction'),'Could not archive snippet');
       } else checked(await sb.from('activity_logs').delete().eq('id',id).eq('event_type','conversation_audit_correction'),'Could not delete snippet');
       return res.json({ deleted: id });
+    }
+    // Audit prompt: the wording the AI auditor reads. Only the master admin and Faiyaz can read or change it.
+    if (action === 'get-prompt-config' || action === 'save-prompt-config' || action === 'preview-prompt') {
+      if (access.external || !canManageAudits(access)) return res.status(403).json({ error: 'Only Faiyaz or the master admin can view or edit the audit prompt.' });
+      if (action === 'get-prompt-config') {
+        const config = await loadPromptConfig(sb, { fresh: true });
+        return res.json({ catalog: promptCatalog(), config, maxChars: MAX_PROMPT_CHARS });
+      }
+      if (action === 'preview-prompt') {
+        const checked = sanitizeOverrides(body.overrides);
+        if (!checked.ok) return res.status(400).json({ error: checked.errors[0].message, errors: checked.errors });
+        const preview = previewPrompt(String(body.track || 'live_chat'), checked.overrides);
+        return res.json({ ...preview, scorecardChars: preview.scorecard.length, reviewChars: preview.review.length });
+      }
+      try {
+        const saved = await savePromptConfig(sb, { overrides: body.overrides, note: body.note, by: access.email || access.name || 'admin', baseVersion: body.baseVersion });
+        await recordView('audit_prompt_saved', { version: saved.version, edits: saved.changed, note: saved.note });
+        return res.json({ config: saved });
+      } catch (error) {
+        return res.status(error.status || 500).json({ error: error.message, errors: error.errors || undefined });
+      }
     }
     if (action === 'save-models') {
       if (!canManageAudits(access)) return res.status(403).json({ error: 'Admin access is required to change the audit model chain.' });

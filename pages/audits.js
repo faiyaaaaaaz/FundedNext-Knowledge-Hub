@@ -3,6 +3,7 @@ import Head from 'next/head';
 import Link from 'next/link';
 import { ConversationSearch, MetricScoresView, AgentScoresView } from '../components/ScoreViews';
 import { AgentFilter } from '../components/ScoreFilters';
+import AuditPromptEditor from '../components/AuditPromptEditor';
 import { humanEfficiencyStory } from '../lib/auditFeedback.mjs';
 import ScorecardVerdict, { ResultFacts, ScorecardResultCard, resultAttention, FlagIcon, RiskIcon } from '../components/ScorecardVerdict';
 import { liveChatEfficiency, handlingEventAnchors, attentionSummary } from '../lib/scorecards.mjs';
@@ -688,6 +689,7 @@ const SETTINGS_SECTIONS = [
   ['settings-agents', 'Agents & levels', '◉', 'Intercom agents and support level'],
   ['settings-access', 'Authorized auditors', '⚿', 'Who can run and review audits'],
   ['settings-self', 'My Audits access', '☺', 'Agents who can see their own results'],
+  ['settings-prompt', 'Audit prompt', '✎', 'Edit what the AI auditor reads'],
   ['settings-models', 'Model chain', '⇄', 'Gemini failover order'],
   ['settings-keys', 'Developer keys', '⌗', 'Temporary testing keys'],
   ['settings-thresholds', 'Efficiency targets', '◔', 'FRT, ART and AHT thresholds'],
@@ -2452,6 +2454,7 @@ export default function Audits() {
     }
     if (!response.ok) {
       const failure = new Error(result.error || (response.status >= 500 ? 'The server took too long to answer.' : 'Audit request failed.'));
+      failure.errors = result.errors; failure.status = response.status;
       failure.transient = [502, 503, 504].includes(response.status) || (response.status >= 500 && !result.error);
       throw failure;
     }
@@ -4353,6 +4356,7 @@ export default function Audits() {
 
           {view.startsWith('settings') && data?.access?.canManage && (
             <div className="audit-settings-grid single">
+              <div hidden={settingsPage !== 'settings-prompt'}><AuditPromptEditor request={request} /></div>
               <section className="audit-card" hidden={settingsPage !== 'settings-agents'}>
                 <div className="card-heading">
                   <div>
