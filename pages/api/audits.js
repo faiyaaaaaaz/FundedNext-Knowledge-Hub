@@ -1233,7 +1233,14 @@ export default async function handler(req, res) {
       let parsed = null; let note = '';
       try {
         const keys = await getKeys(); const models = await getAuditModels(sb);
-        const reply = await geminiChatDetailed(keys.geminiKeyPool, models[0] || 'gemini-3.5-flash', [{ role: 'system', content: SNIPPET_SYSTEM }, { role: 'user', content: buildSnippetPrompt(context, { toVerdict, reason }) }], { timeoutMs: 30000, maxAttempts: 2 });
+        // The AI re-reads the full conversation (names removed) together with the reviewer's note, so the rule fits what really happened.
+        let transcript = '';
+        try {
+          const [conversation, admins] = await Promise.all([fetchConversation(keys.intercomToken, result.conversationId), fetchIntercomAdmins(keys.intercomToken)]);
+          const redacted = redactConversation(conversationTurns(conversation, admins), conversation, admins);
+          if (redacted.transcript.length < 60000) transcript = redacted.transcript;
+        } catch { /* the stored findings are still enough to draft from */ }
+        const reply = await geminiChatDetailed(keys.geminiKeyPool, models[0] || 'gemini-3.5-flash', [{ role: 'system', content: SNIPPET_SYSTEM }, { role: 'user', content: buildSnippetPrompt(context, { toVerdict, reason, transcript }) }], { timeoutMs: 45000, maxAttempts: 2 });
         parsed = parseModelJson(reply.content);
       } catch (error) { note = 'The AI draft was unavailable, so this was built from your reason. Edit it before saving.'; }
       const draft = assembleSnippet(context, { toVerdict, reason, parsed, names });
@@ -1360,7 +1367,9 @@ export default async function handler(req, res) {
         return [{kind:e.kind,id:e.id,title:e.title,url:e.url||'',quote}];
       });
       const active=review.supported===true && typeof review.policyDependent==='boolean' && evidence.length===cites.length && (!review.policyDependent || evidence.length>0) && typeof review.instruction==='string' && review.instruction.trim().length>=20;
-      const metadata={...m,active,verification:active?'verified':'needs_review',verificationNote:String(review.explanation||'').slice(0,1500),evidence,justification:reason,updatedAt:new Date().toISOString(),updatedBy:access.name||access.email};
+      // A rule the owner taught is never switched off by this optional check; the AI's concern is shown on the card instead.
+      const keepTaught = !active && m.verification === 'approved';
+      const metadata={...m,active:keepTaught ? m.active !== false : active,verification:active?'verified':keepTaught?'approved':'needs_review',verificationNote:String(review.explanation||'').slice(0,1500),evidence,justification:reason,updatedAt:new Date().toISOString(),updatedBy:access.name||access.email};
       if(active){metadata.instruction=review.instruction.trim().slice(0,6000);metadata.triggerTerms=String(review.triggerTerms||'').slice(0,1200);}
       checked(await sb.from('activity_logs').update({metadata}).eq('id',id).eq('event_type','conversation_audit_correction').eq('metadata',JSON.stringify(m)).select('id').single(),'Snippet changed while verifying. Refresh and retry');
       return res.json({snippet:{...metadata,id:requestedSnippetId}});
@@ -1370,8 +1379,9 @@ export default async function handler(req, res) {
       const id = String(body.id || ''); const current = checked(await sb.from('activity_logs').select('id,metadata').eq('id', id).eq('event_type', 'conversation_audit_correction').maybeSingle(), 'Could not load the audit snippet');
       if (!current) throw new Error('Audit snippet not found.');
       const metadata = { ...(current.metadata || {}), title: String(body.title ?? current.metadata?.title ?? '').trim().slice(0, 180), instruction: String(body.instruction ?? current.metadata?.instruction ?? '').trim().slice(0, 6000), triggerTerms: String(body.triggerTerms ?? current.metadata?.triggerTerms ?? '').trim().slice(0, 1200), active: body.active == null ? current.metadata?.active !== false : !!body.active, updatedAt: new Date().toISOString(), updatedBy: access.name || access.email || '' };
-      if (current.metadata?.verification && metadata.instruction !== current.metadata.instruction) { metadata.verification='pending'; metadata.active=false; }
-      if (metadata.verification && metadata.verification!=='verified') metadata.active=false;
+      if (current.metadata?.verification && current.metadata.verification !== 'approved' && metadata.instruction !== current.metadata.instruction) { metadata.verification='pending'; metadata.active=false; }
+      // 'approved' = written or approved by the audit owner (Teach the AI). It is live without an FAQ check and stays live when edited.
+      if (metadata.verification && !['verified','approved'].includes(metadata.verification)) metadata.active=false;
       if (metadata.instruction.length < 20) throw new Error('Audit guidance must contain at least 20 characters.');
       checked(await sb.from('activity_logs').update({ metadata }).eq('id', id), 'Could not update the audit snippet');
       return res.json({ snippet: { id: current.id, ...metadata } });

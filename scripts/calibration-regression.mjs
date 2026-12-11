@@ -70,3 +70,14 @@ assert.match(empathyPrecheck(late), /only as reply 4/, 'empathy after the second
 const early = new Map([[1, msg('client', 'My payout failed')], [2, msg('agent', 'Hello!')], [3, msg('agent', 'I am sorry about that, let me check.')]]);
 assert.equal(empathyPrecheck(early), '', 'empathy by the second reply is fine');
 console.log('late-empathy checks passed');
+
+// A rule the owner taught ("approved") stays live: editing it never switches it off and saving never re-verifies it.
+import { readFileSync } from 'node:fs';
+const apiSrc = readFileSync(new URL('../pages/api/audits.js', import.meta.url), 'utf8');
+assert.ok(apiSrc.includes("!['verified','approved'].includes(metadata.verification)"), 'approved snippets are not deactivated on save');
+assert.ok(apiSrc.includes("current.metadata.verification !== 'approved' && metadata.instruction !== current.metadata.instruction"), 'editing an approved rule keeps it approved');
+assert.ok(apiSrc.includes("keepTaught"), 'the optional FAQ check never pauses a taught rule');
+assert.ok(/conversation: String\(transcript\)/.test(readFileSync(new URL('../lib/auditSnippetDraft.mjs', import.meta.url), 'utf8')), 'the draft prompt carries the conversation');
+const verdictSrc = readFileSync(new URL('../components/ScorecardVerdict.js', import.meta.url), 'utf8');
+assert.ok(verdictSrc.includes('disabled={!valid || busy}') && verdictSrc.includes('Reading the conversation'), 'Teach the AI needs the note first and shows progress while drafting');
+console.log('taught-rule checks passed');

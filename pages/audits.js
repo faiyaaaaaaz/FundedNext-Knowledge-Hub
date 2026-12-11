@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { ConversationSearch, MetricScoresView, AgentScoresView } from '../components/ScoreViews';
 import { AgentFilter } from '../components/ScoreFilters';
 import AuditPromptEditor from '../components/AuditPromptEditor';
+import AuditSnippetsPage from '../components/AuditSnippetsPage';
 import { humanEfficiencyStory } from '../lib/auditFeedback.mjs';
 import ScorecardVerdict, { ResultFacts, ScorecardResultCard, resultAttention, FlagIcon, RiskIcon } from '../components/ScorecardVerdict';
 import { liveChatEfficiency, handlingEventAnchors, attentionSummary } from '../lib/scorecards.mjs';
@@ -694,94 +695,6 @@ const SETTINGS_SECTIONS = [
   ['settings-keys', 'Developer keys', '⌗', 'Temporary testing keys'],
   ['settings-thresholds', 'Efficiency targets', '◔', 'FRT, ART and AHT thresholds'],
 ];
-
-function AuditSnippetEditor({ snippet, busy, onSave, onDelete, onVerify }) {
-  const [draft, setDraft] = useState({
-    title: snippet.title || '',
-    triggerTerms: snippet.triggerTerms || '',
-    instruction: snippet.instruction || '',
-    active: snippet.active !== false,
-  });
-  useEffect(
-    () =>
-      setDraft({
-        title: snippet.title || '',
-        triggerTerms: snippet.triggerTerms || '',
-        instruction: snippet.instruction || '',
-        active: snippet.active !== false,
-      }),
-    [snippet.id, snippet.updatedAt],
-  );
-  // The main button says what pressing it will do, and rests as a disabled status once nothing is left to save.
-  const verified = !snippet.verification || snippet.verification === 'verified';
-  const wasActive = snippet.active !== false;
-  const textChanged = draft.title !== (snippet.title || '') || draft.triggerTerms !== (snippet.triggerTerms || '') || draft.instruction !== (snippet.instruction || '');
-  const saveState = !verified
-    ? { label: 'Verify and activate rule', hint: 'Checks the rule against the FAQ and Notices, then activates it.', tone: 'verify', idle: false }
-    : textChanged
-      ? { label: draft.active === wasActive ? 'Save edits' : draft.active ? 'Save edits and activate' : 'Save edits and deactivate', hint: 'Saves your edits to this rule.', tone: draft.active === wasActive ? 'save' : draft.active ? 'activate' : 'deactivate', idle: false }
-      : draft.active !== wasActive
-        ? { label: draft.active ? 'Activate rule' : 'Deactivate rule', hint: draft.active ? 'Future audits will follow this rule.' : 'Future audits will ignore this rule.', tone: draft.active ? 'activate' : 'deactivate', idle: false }
-        : { label: wasActive ? '✓ Active · nothing to save' : 'Inactive · nothing to save', hint: 'No unsaved changes.', tone: wasActive ? 'on' : 'off', idle: true };
-  return (
-    <article className={`audit-snippet-card ${draft.active ? '' : 'inactive'}`}>
-      <header>
-        <div>
-          <span>{[snippet.sourceType, ({pending:'Awaiting verification',needs_review:'Needs review',verified:'Verified'})[snippet.verification] || (draft.active ? 'Active guidance' : 'Inactive guidance')].filter(Boolean).join(' · ')}</span>
-          <h3>{draft.title || `Audit snippet #${snippet.id}`}</h3>
-        </div>
-        <label>
-          <input type="checkbox" disabled={busy || (snippet.verification && snippet.verification !== 'verified')} checked={draft.active} onChange={(event) => setDraft({ ...draft, active: event.target.checked })} /> Active
-        </label>
-      </header>
-      <label>
-        Title
-        <input value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
-      </label>
-      <label>
-        Trigger terms
-        <input value={draft.triggerTerms} onChange={(event) => setDraft({ ...draft, triggerTerms: event.target.value })} />
-      </label>
-      <label>
-        Audit instruction
-        <textarea rows={5} value={draft.instruction} onChange={(event) => setDraft({ ...draft, instruction: event.target.value })} />
-      </label>
-      {snippet.justification && <section><strong>Reviewer justification</strong><p>{snippet.justification}</p>{snippet.oldScore != null && <p>Changed from {String(snippet.oldScore)} to {String(snippet.score)}</p>}</section>}
-      {snippet.verificationNote && <p>{snippet.verificationNote}</p>}
-      <div className="audit-snippet-meta">
-        <span>Approved {formatDate(snippet.approvedAt || snippet.createdAt)}</span>
-        <span>{snippet.evidence?.length || 0} FAQ/Notice references</span>
-        <span>Source result #{snippet.resultId}</span>
-      </div>
-      {snippet.evidence?.length > 0 && (
-        <details className="audit-snippet-evidence">
-          <summary>Supporting FAQ and Notice references</summary>
-          {snippet.evidence.map((item, index) => (
-            <div key={`${item.url || item.title || 'evidence'}-${index}`}>
-              <b>{item.kind || 'Knowledge'}</b>{item.quote && <blockquote>{item.quote}</blockquote>}
-              {item.url ? (
-                <a href={item.url} target="_blank" rel="noreferrer">
-                  {item.title || item.url} ↗
-                </a>
-              ) : (
-                <span>{item.title || 'Stored evidence reference'}</span>
-              )}
-            </div>
-          ))}
-        </details>
-      )}
-      <footer>
-        <button disabled={busy} onClick={() => onVerify(snippet)}>Verify and rewrite rule as per FAQ and notices</button>
-        <button className="danger" disabled={busy} onClick={() => onDelete(snippet)}>
-          Delete
-        </button>
-        <button className={`primary tone-${saveState.tone} ${saveState.idle ? 'is-saved' : ''}`} disabled={busy || saveState.idle || draft.instruction.trim().length < 20} onClick={() => onSave(snippet, draft)} title={saveState.hint}>
-          {saveState.label}
-        </button>
-      </footer>
-    </article>
-  );
-}
 
 function AuditTip({ text, label = 'More information' }) {
   return (
@@ -3212,7 +3125,7 @@ export default function Audits() {
     try {
       const response = await request('verify-audit-snippet', {id: snippet.id});
       setData(current => ({...current, auditSnippets: current.auditSnippets.map(s => String(s.id) === String(snippet.id) ? response.snippet : s)}));
-      setNotice(response.snippet.active ? 'Verified rule is active for future audits.' : 'See the verification explanation on this snippet.');
+      setNotice(response.snippet.verification === 'verified' ? 'Checked against the FAQ and Notices. The rule is live.' : response.snippet.active ? 'The check raised a concern (see the note on the rule). The rule you taught stays live.' : 'The check did not support this rule. See the note on it.');
     } catch (err) { setError(err.message); }
     finally { setSavingAdmin(''); }
   }
@@ -3229,13 +3142,13 @@ export default function Audits() {
       place(saved);
       // A rule only becomes active once it has been checked against FAQs and Notices,
       // so saving an unverified rule verifies it instead of silently leaving it off.
-      if (saved.verification && saved.verification !== 'verified') {
+      if (saved.verification && !['verified', 'approved'].includes(saved.verification)) {
         setNotice('Saved. Verifying against FAQs and Notices…');
         const { snippet: verified } = await request('verify-audit-snippet', { id: snippet.id });
         place(verified);
-        setNotice(verified.active ? 'Saved and verified. The rule is active for future audits.' : `Saved, but not activated: ${verified.verificationNote || 'the FAQs and Notices do not support this rule yet.'}`);
+        setNotice(verified.active ? 'Saved and checked. The rule is live for every new audit.' : `Saved, but not activated: ${verified.verificationNote || 'the FAQs and Notices do not support this rule yet.'}`);
       } else {
-        setNotice(saved.active ? 'Saved. The rule is active.' : 'Saved. The rule is inactive.');
+        setNotice(saved.active ? 'Saved. The rule is live for every new audit.' : 'Saved. The rule is paused.');
       }
     } catch (err) {
       setError(err.message);
@@ -4307,50 +4220,7 @@ export default function Audits() {
 
           {view === 'snippets' && data?.access?.canReviewDisputes && (
             <div className="audit-admin-page">
-              <section className="audit-card">
-                <div className="card-heading">
-                  <div>
-                    <span>Audit-only knowledge</span>
-                    <h2>Approved audit snippets</h2>
-                    <p>
-                      These instructions improve future audits only. They never enter the support chatbot. Disable guidance temporarily or
-                      delete it permanently.
-                    </p>
-                  </div>
-                  <button onClick={() => bootstrap()}>Refresh</button>
-                </div>
-                <div className="audit-admin-summary">
-                  <div>
-                    <b>{data.auditSnippets?.filter((item) => item.active !== false).length || 0}</b>
-                    <span>Active</span>
-                  </div>
-                  <div>
-                    <b>{data.auditSnippets?.filter((item) => item.active === false).length || 0}</b>
-                    <span>Inactive</span>
-                  </div>
-                  <div>
-                    <b>{data.auditSnippets?.reduce((sum, item) => sum + (item.evidence?.length || 0), 0) || 0}</b>
-                    <span>Evidence links</span>
-                  </div>
-                </div>
-                <div className="audit-snippet-list">
-                  {(data.auditSnippets || []).map((snippet) => (
-                    <AuditSnippetEditor
-                      key={`${snippet.id}-${snippet.updatedAt || ''}`}
-                      snippet={snippet}
-                      busy={savingAdmin === `snippet-${snippet.id}`}
-                      onVerify={verifyAuditSnippet} onSave={saveAuditSnippet}
-                      onDelete={deleteAuditSnippet}
-                    />
-                  ))}
-                  {!data.auditSnippets?.length && (
-                    <div className="empty-results">
-                      <h3>No approved audit snippets</h3>
-                      <p>Approving a dispute creates audit-only guidance here after a fresh FAQ and Notices check.</p>
-                    </div>
-                  )}
-                </div>
-              </section>
+              <AuditSnippetsPage snippets={data.auditSnippets || []} savingId={savingAdmin} onRefresh={() => bootstrap()} onVerify={verifyAuditSnippet} onSave={saveAuditSnippet} onDelete={deleteAuditSnippet} />
             </div>
           )}
 

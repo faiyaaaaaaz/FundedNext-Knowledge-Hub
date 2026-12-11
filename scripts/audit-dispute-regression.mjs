@@ -40,7 +40,7 @@ const checks = [
   ,[answerDisputeApi.includes('explicitFaqLoadedCount'), 'snippet diagnostics record whether cited FAQs were actually loaded']
   ,[answerDisputeApi.includes("action === 'reopen'") && answerDisputeApi.includes('Approved dispute returned to review'), 'an incorrect approval can be returned to review before snippet activation']
   ,[adminPage.includes('Return to review'), 'the dispute admin exposes the approval recovery action']
-  ,[auditPage.includes('Verify and activate rule') && auditPage.includes('nothing to save'), 'snippet button says what it does and rests as a status when nothing is unsaved']
+  ,[(await readFile(new URL('../components/AuditSnippetsPage.js', import.meta.url), 'utf8')).includes('No changes') && auditPage.includes('AuditSnippetsPage') && auditPage.includes("['verified', 'approved'].includes(saved.verification)"), 'snippet page rests as No changes and never re-verifies an owner-approved rule']
   ,[auditCss.includes('select option') && auditCss.includes('color-scheme:dark'), 'native dropdowns follow the active theme']
   ,[scorecardLib.includes('applyVerification') && scorecardAudit.includes('verifyFindings') && scorecardAudit.includes('chunks'), 'findings get a second review against the full FAQ article before they cost marks']
   ,[scorecardLib.includes('attentionOf') && scorecardLib.includes('validateFlags') && auditPage.includes('scm-filterbar') && auditPage.includes('Batches with'), 'flags and timing risks are filterable per batch and in the batch list, and never deduct marks']

@@ -115,11 +115,20 @@ function EditForm({ name, failed, onCancel, onSave, canCalibrate = false, onDraf
   const [drafting, setDrafting] = useState(false);
   const [snippet, setSnippet] = useState({ title: '', body: '', triggerTerms: '' });
   const [draftNote, setDraftNote] = useState('');
+  const [draftedFor, setDraftedFor] = useState('');
+  const [seconds, setSeconds] = useState(0);
   const next = failed ? 'met' : 'failed';
   const count = reason.trim().length;
   const valid = count >= 10;
   const snippetReady = !teach || snippet.body.replace(/\s+/g, ' ').trim().length >= 20;
   const groupId = useId();
+  // The draft takes a while (the AI re-reads the chat), so show what is happening and how long it has been.
+  useEffect(() => {
+    if (!drafting) { setSeconds(0); return undefined; }
+    const timer = setInterval(() => setSeconds((value) => value + 1), 1000);
+    return () => clearInterval(timer);
+  }, [drafting]);
+  const stale = teach && !drafting && !!snippet.body && draftedFor !== '' && draftedFor !== reason.trim();
   const draft = async () => {
     if (!valid || drafting || typeof onDraftSnippet !== 'function') return;
     setDrafting(true);
@@ -128,6 +137,7 @@ function EditForm({ name, failed, onCancel, onSave, canCalibrate = false, onDraf
       const response = await onDraftSnippet(next === 'failed', reason.trim());
       setSnippet({ title: response.draft?.title || '', body: response.draft?.body || '', triggerTerms: response.draft?.triggerTerms || '' });
       setDraftNote(response.note || '');
+      setDraftedFor(reason.trim());
     } catch (err) {
       setError(err?.message || 'Could not draft the snippet.');
     }
@@ -138,7 +148,7 @@ function EditForm({ name, failed, onCancel, onSave, canCalibrate = false, onDraf
       className="metric-edit-form scm-edit-form scm-edit-v2"
       onSubmit={async (event) => {
         event.preventDefault();
-        if (!valid || busy || !snippetReady) return;
+        if (!valid || busy || drafting || !snippetReady) return;
         setBusy(true);
         setError('');
         try {
@@ -165,33 +175,41 @@ function EditForm({ name, failed, onCancel, onSave, canCalibrate = false, onDraf
       </label>
       {canCalibrate ? (
         <section className={`scm-teach${teach ? ' on' : ''}`}>
-          <label className="scm-teach-toggle">
-            <input type="checkbox" checked={teach} onChange={(event) => { setTeach(event.target.checked); if (event.target.checked && valid && !snippet.body) draft(); }} />
+          <label className={`scm-teach-toggle${valid ? '' : ' locked'}`}>
+            <input type="checkbox" checked={teach} disabled={!valid || busy} onChange={(event) => { setTeach(event.target.checked); if (event.target.checked && valid && !snippet.body) draft(); }} />
             <span>
               <b>Teach the AI</b>
-              <small>Save this as an audit snippet. It is live straight away and guides every future audit.</small>
+              <small>{valid ? 'The AI re-reads this chat and your note, then writes a rule for similar chats. It goes live the moment you save and guides every future audit.' : 'Write why the verdict should change first. The AI builds the rule from your note.'}</small>
             </span>
           </label>
           {teach ? (
             <div className="scm-teach-body">
-              <div className="scm-teach-bar">
-                <small>The rule is written for any similar chat. Names and ids are removed.</small>
-                <button type="button" className="scm-teach-draft" disabled={!valid || drafting} onClick={draft}>
-                  {drafting ? 'Drafting…' : snippet.body ? 'Redraft with AI' : 'Draft with AI'}
-                </button>
-              </div>
+              {drafting ? (
+                <div className="scm-teach-working" role="status" aria-live="polite">
+                  <span className="scm-teach-spinner" aria-hidden="true" />
+                  <div>
+                    <b>{seconds < 6 ? 'Reading the conversation\u2026' : seconds < 14 ? 'Understanding your note against what happened\u2026' : 'Writing a rule that fits similar chats\u2026'}</b>
+                    <small>{seconds}s \u00B7 this usually takes 10 to 30 seconds. You can keep editing your note meanwhile.</small>
+                  </div>
+                </div>
+              ) : (
+                <div className="scm-teach-bar">
+                  <small>{stale ? 'Your note changed since this draft. Redraft so the rule matches it.' : 'The rule is written for any similar chat. Names and ids are removed. You can edit it before saving.'}</small>
+                  <button type="button" className={`scm-teach-draft${stale ? ' attention' : ''}`} disabled={!valid} onClick={draft}>{snippet.body ? 'Redraft with AI' : 'Draft with AI'}</button>
+                </div>
+              )}
               {draftNote ? <p className="scm-teach-note">{draftNote}</p> : null}
               <label>
                 <span>Title</span>
-                <input type="text" maxLength={90} value={snippet.title} onChange={(event) => setSnippet((current) => ({ ...current, title: event.target.value }))} />
+                <input type="text" maxLength={90} disabled={drafting} value={snippet.title} onChange={(event) => setSnippet((current) => ({ ...current, title: event.target.value }))} />
               </label>
               <label>
                 <span>Rule the AI must follow</span>
-                <textarea rows={6} maxLength={1500} value={snippet.body} onChange={(event) => setSnippet((current) => ({ ...current, body: event.target.value }))} placeholder="Draft it with AI, or write it yourself: what to conclude, when it applies, and when it does not." />
+                <textarea rows={8} maxLength={1500} disabled={drafting} value={snippet.body} onChange={(event) => setSnippet((current) => ({ ...current, body: event.target.value }))} placeholder="Draft it with AI, or write it yourself: what to conclude, when it applies, and when it does not." />
               </label>
               <label>
                 <span>Words that should bring it up</span>
-                <input type="text" maxLength={300} value={snippet.triggerTerms} onChange={(event) => setSnippet((current) => ({ ...current, triggerTerms: event.target.value }))} />
+                <input type="text" maxLength={300} disabled={drafting} value={snippet.triggerTerms} onChange={(event) => setSnippet((current) => ({ ...current, triggerTerms: event.target.value }))} />
               </label>
               <small className="scm-teach-guard">The criterion and verdict are saved as fixed fields. When this chat is audited again, your verdict is re-applied even if the AI still disagrees.</small>
             </div>
