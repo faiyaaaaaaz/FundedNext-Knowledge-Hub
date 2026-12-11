@@ -295,12 +295,18 @@ function Evidence({ items, turns, agentId, onJump, canJump }) {
           const matches = cited ? replies.filter(t => normalize(t.body) === normalize(cited.body)).sort((a,b) => a.at-b.at) : [];
           const when = formatDhaka(item.at);
           const quoted = item.verified && !item.absence && item.quote;
+          // For something that is missing, show what the agent actually wrote in that reply instead of the same sentence on every row.
+          const written = item.absence ? (turns || []).find((t) => t.kind === 'agent' && !t.internalNote && Number(t.at) === Number(item.at) && String(t.body || '').trim()) : null;
+          const writtenText = written ? String(written.body).replace(/\s+/g, ' ').trim() : '';
           return (
             <li key={`${item.ref ?? index}-${index}`}>
               {quoted ? (
                 <blockquote className="scm-quote">&ldquo;{item.quote}&rdquo;</blockquote>
               ) : item.absence ? (
-                <p className="scm-absence">Missing at this point in the conversation. The reply did not include what the scorecard requires.</p>
+                <div className="scm-absence">
+                  <b>{index === 0 ? 'Required wording missing from this reply' : 'Also missing from this reply'}</b>
+                  {writtenText ? <blockquote className="scm-quote muted">&ldquo;{writtenText.length > 240 ? `${writtenText.slice(0, 240)}\u2026` : writtenText}&rdquo;</blockquote> : <span>The reply did not include what the scorecard requires.</span>}
+                </div>
               ) : (
                 <p className="scm-unverified">
                   <b>Quote not verified.</b> The AI cited this message but its exact words were not confirmed{item.quote ? `: ${item.quote}` : '.'}
