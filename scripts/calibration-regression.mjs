@@ -63,3 +63,10 @@ assert.equal(edited.clusters.find((cluster) => cluster.key === 'etiquette').fail
 assert.equal(pendingVerdicts(edited, [snippets[0]]).length, 0);
 
 console.log('calibration regression passed');
+
+// Late empathy is hinted; early empathy is not.
+const late = new Map([[1, msg('client', 'My payout failed and I am still waiting')], [2, msg('agent', 'Hello, welcome!')], [3, msg('agent', 'Please send a screenshot.')], [4, msg('agent', 'Thank you for your patience.')], [5, msg('agent', 'I am sorry for the delay.')]]);
+assert.match(empathyPrecheck(late), /only as reply 4/, 'empathy after the second reply is hinted');
+const early = new Map([[1, msg('client', 'My payout failed')], [2, msg('agent', 'Hello!')], [3, msg('agent', 'I am sorry about that, let me check.')]]);
+assert.equal(empathyPrecheck(early), '', 'empathy by the second reply is fine');
+console.log('late-empathy checks passed');
